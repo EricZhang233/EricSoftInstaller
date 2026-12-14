@@ -74,7 +74,7 @@ ESI 的发行版本由 [esi-version.cpp](esi-version.cpp) 中的 `esi::Version` 
 
 | 模式 | 只写模式时的默认目录 | 登记和快捷方式 |
 | --- | --- | --- |
-| `{AppData}` | `%LocalAppData%\Programs\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
+| `{AppData}` | `%LocalAppData%\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
 | `{UserPrograms}` | `%LocalAppData%\Programs\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
 | `{ProgramFiles}` | 对应架构的 `Program Files\<应用目录名>` | `HKLM`、公共桌面和公共开始菜单 |
 
