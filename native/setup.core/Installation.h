@@ -90,6 +90,7 @@ struct Options {
     std::function<void(const std::string&)> checkpoint;
     bool interactiveLocks = false;
     bool uninstall = false, unattended = false, repair = false;
+    bool restartAfterInstall = false;
     bool checkPrerequisites = false;
     InUsePolicy inUse = InUsePolicy::Force;
     std::wstring logFile;

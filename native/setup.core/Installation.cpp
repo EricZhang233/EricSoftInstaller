@@ -340,6 +340,7 @@ Options Parse(bool setupMode, bool& quiet) {
             result.dataChoice = true;
         }
         else if (setupMode && key == L"--update") result.update = true;
+        else if (setupMode && key == L"--restart-after-install") result.restartAfterInstall = true;
         else if (key == L"--stage" && (setupMode || quiet)) result.stage = true;
         else if (key == L"--recover") result.recover = true;
         else if (!setupMode && key == L"--worker") result.worker = true;
@@ -366,6 +367,7 @@ Options Parse(bool setupMode, bool& quiet) {
     quiet = result.quiet || result.update || result.stage;
     if ((setupMode && result.dataChoice != result.uninstall) ||
         (result.uninstall && (result.extract || result.update || result.stage || result.recover)) ||
+        (result.restartAfterInstall && (!quiet || result.extract || result.repair || result.uninstall || result.stage || result.recover)) ||
         (!quiet && seen.contains(L"--in-use")) || (result.unattended && result.interactiveLocks))
         throw OperationError(ERROR_INVALID_PARAMETER, Utf8(Text("Installer_InvalidArguments")));
     if (result.interactiveLocks && (!quiet || !(result.stage || result.worker) || !IsUserAnAdmin()))

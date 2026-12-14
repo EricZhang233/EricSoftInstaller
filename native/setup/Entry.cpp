@@ -86,13 +86,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (options.recover) { CoUninitialize(); return 0; }
         if (quiet && !options.update && !options.extract && !options.stage) setup::SelectInstallation(options);
         int result = 0;
-        auto operation = [package, quiet](const setup::Options& selected) {
+        auto operation = [package](const setup::Options& selected) {
             if (selected.extract) {
                 setup::ExtractOnly(selected, package);
                 return;
             }
             auto root = setup::Install(selected, package, setup::Resource(102), setup::Version);
-            if (quiet && setup::RestartAfterInstall && !selected.stage && !selected.unattended) {
+            if (selected.restartAfterInstall) {
                 auto executable = setup::fs::path(root) / setup::MainExecutable;
                 SHELLEXECUTEINFOW start{ sizeof(start) };
                 start.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;

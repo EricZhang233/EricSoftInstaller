@@ -13,8 +13,8 @@ mainExecutable: '' # 载荷根部的 .exe 文件名，不含目录。用于快�
 
 # ── 产品信息 ──────────────────────────────────────────────────
 version: '' # 安装包和卸载器对外显示的应用版本。接受 '1.2.3'、'1.2.3.4'，也可从文件读取。
-# version: { file: '../Version.cs', field: Version }
-# version: { file: '../dist/{mainExecutable}' }
+# version: { file: '../src/Version.cpp', field: Version }
+# version: { file: '../dist/app/{mainExecutable}' }
 publisher: '' # 发布者显示名称。留空或无效时隐藏。
 
 # ── 载荷与运行要求 ────────────────────────────────────────────
@@ -40,7 +40,6 @@ tempSubdirectory: '' # 系统临时目录下的相对路径，用于日志及临
 allowExtract: true # 是否提供图形和 --extract 的只解压模式，默认开启。
 allowSameVersion: true # 是否允许同版本覆盖安装，默认允许。1.2.3 与 1.2.3.0 视为同版本。
 allowDowngrade: false # 是否允许较低版本覆盖已登记的较高版本，默认禁止。
-restartAfterInstall: false # 是否在静默安装或升级成功后启动主程序，默认关闭。
 companionExecutables: [] # 安装或卸载时要等待退出的辅助程序。填写载荷根部的 .exe 文件名列表，打包时检查这些文件是否存在。
 shutdownPipeName: '' # 可选的主程序关停管道名。只填名称，不带 \\.\pipe\ 前缀。留空时使用窗口关闭消息请求主程序退出。
 shutdownPipeCommand: 'EXIT' # 发往关停管道的 UTF-8 字符串。默认 EXIT，发送时不附带换行。

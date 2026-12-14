@@ -55,9 +55,13 @@ function Read-DeclaredVersion($File, $Field) {
     }
     $contents = [IO.File]::ReadAllText($file.FullName)
     $values = @(switch ($file.Extension.ToLowerInvariant()) {
-        '.cs' {
-            $pattern = '(?s)//[^\r\n]*|/\*.*?\*/|\bconst\s+string\s+' + $field +
-                '\s*=\s*"(?<value>[^"\r\n]+)"\s*;|@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*'''
+        { $_ -in '.cpp', '.cs' } {
+            $declaration = if ($_ -eq '.cpp') { '\bconstexpr\s+char\s+' + $Field + '\s*\[\s*\]' }
+                else { '\bconst\s+string\s+' + $Field }
+            $literal = if ($_ -eq '.cpp') { 'R"(?<delimiter>[^\s()\\]{0,16})\(.*?\)\k<delimiter>"|' }
+                else { '@"(?:""|[^"])*"|' }
+            $pattern = '(?s)//[^\r\n]*|/\*.*?\*/|' + $declaration + '\s*=\s*"(?<value>[^"\r\n]+)"\s*;|' +
+                $literal + '"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\\r\n])*'''
             foreach ($match in [regex]::Matches($contents, $pattern)) {
                 if ($match.Groups['value'].Success) { $match.Groups['value'].Value }
             }
@@ -68,7 +72,7 @@ function Read-DeclaredVersion($File, $Field) {
                 $node.InnerText.Trim()
             }
         }
-        default { throw 'Use a .cs, .csproj, .props, or .exe file as the version source.' }
+        default { throw 'Use a .cpp, .cs, .csproj, .props, or .exe file as the version source.' }
     })
     if ($values.Count -ne 1 -or -not (Test-InstallerVersion $values[0])) {
         throw "Expected one numeric '$field' declaration in '$($file.FullName)'."
@@ -327,7 +331,6 @@ function Read-InstallerConfig([string]$Path) {
         allowExtract = $true
         allowSameVersion = $true
         allowDowngrade = $false
-        restartAfterInstall = $false
         trustedPublisherSha256 = @()
         minimumWindowsBuild = 0
         components = @()
@@ -362,7 +365,7 @@ function Read-InstallerConfig([string]$Path) {
         if (-not (Test-PathPart $settings[$name])) { $settings[$name] = $defaults[$name] }
     }
     if (-not (Test-RelativePath $settings.tempSubdirectory)) { $settings.tempSubdirectory = $defaults.tempSubdirectory }
-    foreach ($name in @('defaultDesktopShortcut', 'defaultStartMenuShortcut', 'defaultKeepData', 'appendInstallDirectoryName', 'allowExtract', 'allowSameVersion', 'allowDowngrade', 'restartAfterInstall', 'showHomeIcon', 'showCustomAfterExtract')) {
+    foreach ($name in @('defaultDesktopShortcut', 'defaultStartMenuShortcut', 'defaultKeepData', 'appendInstallDirectoryName', 'allowExtract', 'allowSameVersion', 'allowDowngrade', 'showHomeIcon', 'showCustomAfterExtract')) {
         if ($settings[$name] -isnot [bool]) { $settings[$name] = $defaults[$name] }
     }
     if ($settings.trustedPublisherSha256 -isnot [Collections.IList] -or
@@ -540,10 +543,10 @@ function Read-InstallerConfig([string]$Path) {
     $home = Resolve-InstallerAsset $settings.homeFile $file.DirectoryName '.cpp'
     $eula = Resolve-InstallerAsset $settings.eulaFile $file.DirectoryName '.cpp'
     $custom = Resolve-InstallerAsset $settings.customFile $file.DirectoryName '.cpp'
-    $engineVersionFile = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'esi-version.cs') -ErrorAction Stop
+    $engineVersionFile = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'esi-version.cpp') -ErrorAction Stop
     $engineVersion = Read-DeclaredVersion $engineVersionFile 'Version'
     if ($engineVersion.Split('.').Count -ne 3) {
-        throw 'esi-version.cs must declare a three-part ESI release version.'
+        throw 'esi-version.cpp must declare a three-part ESI release version.'
     }
     return [pscustomobject]@{
         File = $file.FullName
@@ -642,7 +645,6 @@ function Add-InformationProfile($Lines, $Configuration) {
         Installer_InfoAllowExtract = $s.allowExtract
         Installer_InfoAllowSameVersion = $s.allowSameVersion
         Installer_InfoAllowDowngrade = $s.allowDowngrade
-        Installer_InfoRestart = $s.restartAfterInstall
         Installer_InfoComponents = @($s.components | ForEach-Object { $_.label + '  [' + $_.directory + ']' })
         Installer_InfoPrerequisites = @($s.prerequisites | ForEach-Object { $_.name })
         Installer_InfoShortcutName = $s.shortcutName
@@ -778,7 +780,7 @@ function Write-NativeProfile($Configuration, [string]$Destination) {
     $explicitDirectory = $Configuration.HasConfiguredInstallDirectory.ToString().ToLowerInvariant()
     $lines.Add("inline constexpr bool HasConfiguredInstallDirectory = $explicitDirectory;")
     $lines.Add("inline constexpr auto ShutdownPipeCommand = $(Quote-Cpp $settings.shutdownPipeCommand);")
-    foreach ($field in @('DefaultDesktopShortcut', 'DefaultStartMenuShortcut', 'DefaultKeepData', 'AppendInstallDirectoryName', 'AllowExtract', 'AllowSameVersion', 'AllowDowngrade', 'RestartAfterInstall', 'ShowHomeIcon', 'ShowCustomAfterExtract')) {
+    foreach ($field in @('DefaultDesktopShortcut', 'DefaultStartMenuShortcut', 'DefaultKeepData', 'AppendInstallDirectoryName', 'AllowExtract', 'AllowSameVersion', 'AllowDowngrade', 'ShowHomeIcon', 'ShowCustomAfterExtract')) {
         $key = $field.Substring(0, 1).ToLowerInvariant() + $field.Substring(1)
         $value = $settings[$key].ToString().ToLowerInvariant()
         $lines.Add("inline constexpr bool $field = $value;")
