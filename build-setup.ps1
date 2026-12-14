@@ -47,6 +47,7 @@ function Build-Resource([string]$Name, [string]$Uninstaller) {
     $lines = @(
         '#include <windows.h>',
         ('103 RCDATA "' + (Join-Path $thirdParty 'LICENSE').Replace('\', '\\') + '"'),
+        ('104 RCDATA "' + (Join-Path $PSScriptRoot 'LICENSE').Replace('\', '\\') + '"'),
         ('1 24 "' + (Join-Path $repo 'setup/setup.manifest').Replace('\', '\\') + '"'),
         '1 VERSIONINFO', ('FILEVERSION ' + $fileVersion.Replace('.', ',')), ('PRODUCTVERSION ' + $fileVersion.Replace('.', ',')),
         'FILEOS VOS_NT_WINDOWS32', 'FILETYPE VFT_APP', 'BEGIN', 'BLOCK "StringFileInfo"', 'BEGIN', 'BLOCK "040904B0"', 'BEGIN',

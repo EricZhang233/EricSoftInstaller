@@ -4,7 +4,7 @@ EricSoftInstaller 用一份 YAML 配置把 Windows 应用打包成单个 Setup E
 
 ## 接入和打包
 
-1. 将本目录完整放入宿主项目的子目录，例如 `installer`。保留构建脚本、`Configuration.psm1`、`installer.yaml`、`text.yaml`、`esi-version.cs` 和 `native` 的相对位置。
+1. 下载所需版本的源码压缩包，解压到宿主项目的子目录，例如 `installer`。保留构建脚本、`Configuration.psm1`、`installer.yaml`、`text.yaml`、`esi-version.cs`、`LICENSE` 和 `native` 的相对位置。[版本下载](https://github.com/EricZhang233/EricSoftInstaller/releases)
 2. 填写 [installer.yaml](installer.yaml) 的三个必填项。`productName` 用于显示，`productId` 用于识别同一产品，`mainExecutable` 是载荷根目录中的 `.exe` 文件名。跨版本沿用 `productId` 和主程序文件名。可选字段的格式、用途和默认值见 YAML 注释。
 3. 准备能直接运行的应用目录或 ZIP，将主程序及配置过的辅助程序放在载荷根目录。用 PowerShell 7 调用构建脚本。构建机须安装 Visual Studio 的 C++ 工具和 Windows SDK，工具链及应用载荷应适用于 `architecture` 指定的 x64、x86 或 ARM64。
 
@@ -265,4 +265,7 @@ postUninstallCommand: '"C:\Program Files\Vendor\Cleanup.exe" --uninstall'
 - 验证路径补全开关、解压模式、同版本安装和降级规则。启用 C++ 页面时，检查允许继续及拒绝继续两种状态。
 - 验证应用关停和可选重启，并分别传入正确、错误的 SHA-256。若对 Setup 做了签名或其他后处理，对最终 EXE 重新生成摘要并复跑部署。
 - 在专用测试目录中验证卸载时保留和删除数据的结果。
-- 保留本模板的 [GPL-3.0 许可证](LICENSE) 和[来源记录](https://github.com/EricZhang233/EricGameLauncher/tree/a271085906ae47727f862df52fbffda71106248b)。Setup 的 miniz 许可随 EXE 资源嵌入。分发 Setup 二进制时，按随附许可证第 6 节提供相应源码，并保留构建所用的配置、脚本和修改。
+
+## 许可证
+
+安装器模板采用 MIT 许可证，可用于开源或闭源应用。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板及 miniz 的许可证嵌入 Setup 和卸载器。[MIT 许可证](LICENSE)
