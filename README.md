@@ -268,4 +268,6 @@ postUninstallCommand: '"C:\Program Files\Vendor\Cleanup.exe" --uninstall'
 
 ## 许可证
 
-安装器模板采用 MIT 许可证，可用于开源或闭源应用。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板及 miniz 的许可证嵌入 Setup 和卸载器。[MIT 许可证](LICENSE)
+安装器模板采用 MIT 许可证。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板及 miniz 的许可证嵌入 Setup 和卸载器。[MIT 许可证](LICENSE)
+
+使用MIT仅为了让闭源应用也能接入此安装器，请尽量不要二改此Installer，如有功能建议或需求，我们期待您的反馈和Issue。我们需要您的共建以让此项目更好。[提交 Issue](https://github.com/EricZhang233/EricSoftInstaller/issues)
