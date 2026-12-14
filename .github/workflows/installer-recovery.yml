@@ -1,4 +1,4 @@
-name: Windows installer
+name: Installer build and recovery tests
 
 on:
   push:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   recovery:
+    name: Build Setup and test recovery
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -25,6 +26,9 @@ jobs:
           $setup = Join-Path $fixture 'Setup.exe'
           New-Item -ItemType Directory -Path $payload | Out-Null
           Copy-Item -LiteralPath "$env:SystemRoot\System32\whoami.exe" -Destination (Join-Path $payload 'Fixture.exe')
+          [IO.File]::WriteAllBytes((Join-Path $payload 'compressible.bin'), [byte[]]::new(1MB + 3))
+          [IO.File]::WriteAllBytes((Join-Path $payload 'empty.bin'), [byte[]]::new(0))
+          [IO.File]::WriteAllBytes((Join-Path $payload 'stored.bin'), [byte[]]@(42))
           @'
           productName: 'ESI Recovery Fixture'
           productId: 'EricSoft.ESIRecoveryFixture'

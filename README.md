@@ -4,7 +4,7 @@ EricSoftInstaller 用一份 YAML 配置把 Windows 应用打包成单个 Setup E
 
 ## 接入和打包
 
-1. 下载所需版本的源码压缩包，解压到宿主项目的子目录，例如 `installer`。保留构建脚本、`Configuration.psm1`、`installer.yaml`、`text.yaml`、`esi-version.cs`、`LICENSE` 和 `native` 的相对位置。[版本下载](https://github.com/EricZhang233/EricSoftInstaller/releases)
+1. 下载所需版本的源码压缩包，解压到宿主项目的子目录，例如 `installer`。保留构建脚本、`Configuration.psm1`、`installer.yaml`、`text.yaml`、`esi-version.cs`、`PayloadArchive.cs`、`LICENSE` 和 `native` 的相对位置。[版本下载](https://github.com/EricZhang233/EricSoftInstaller/releases)
 2. 填写 [installer.yaml](installer.yaml) 的三个必填项。`productName` 用于显示，`productId` 用于识别同一产品，`mainExecutable` 是载荷根目录中的 `.exe` 文件名。跨版本沿用 `productId` 和主程序文件名。可选字段的格式、用途和默认值见 YAML 注释。
 3. 准备能直接运行的应用目录或 ZIP，将主程序及配置过的辅助程序放在载荷根目录。用 PowerShell 7 调用构建脚本。构建机须安装 Visual Studio 的 C++ 工具和 Windows SDK，工具链及应用载荷应适用于 `architecture` 指定的 x64、x86 或 ARM64。
 
@@ -19,16 +19,15 @@ pwsh -NoProfile -File .\installer\build-setup.ps1 -Config .\installer\installer.
 | `-PayloadPath` | 必填。传应用目录或 ZIP。 |
 | `-Config` | 传 YAML 路径，默认读取当前工作目录的 `installer.yaml`。 |
 | `-DestinationPath` | 指定输出 EXE。路径须在载荷之外。默认在载荷旁生成 `<主程序名>_Setup_<版本>.exe`，没有有效版本时省略版本后缀。 |
-| `-MinizArchive` | 指定离线构建所用的 miniz 压缩包。 |
 | `-SignCertificateThumbprint` | 选择 `Cert:\CurrentUser\My` 中的签名证书。先签内嵌卸载器，再签成品 Setup，构建会验签。 |
 | `-TimestampUrl` | Authenticode RFC 3161 时间戳服务。 |
 | `-VerifyRecovery` | 构建当前用户安装包时运行原生生命周期和中断恢复测试。 |
 
-构建参数中的相对路径以当前工作目录为基准。`-PayloadPath`、`-DestinationPath` 和 `-MinizArchive` 可用配置中的路径占位符。`-Config` 用于定位并读取 YAML，本身使用普通路径。YAML 内的 `icon`、`homeFile`、`eulaFile` 和 `customFile` 以 YAML 文件所在目录为基准。
+构建参数中的相对路径以当前工作目录为基准。`-PayloadPath` 和 `-DestinationPath` 可用配置中的路径占位符。`-Config` 用于定位并读取 YAML，本身使用普通路径。YAML 内的 `icon`、`homeFile`、`eulaFile` 和 `customFile` 以 YAML 文件所在目录为基准。
 
 构建会检查主程序、`companionExecutables` 和 `requiredPayloadFiles` 是否存在。载荷命中 `excludedPayloadPatterns` 时构建失败，可先在应用的打包步骤清理匹配项。载荷上限为 100,000 个 ZIP 条目、单文件 4 GiB、解压后总计 8 GiB。
 
-构建脚本会校验两个固定版本的依赖包摘要。离线构建时用 `-MinizArchive` 指向原始的 `miniz-3.1.2.zip`，并将 `yamldotnet.18.1.0.nupkg` 放在 NuGet 缓存下的 `yamldotnet\18.1.0\` 中。缓存根目录取 `$env:NUGET_PACKAGES`，默认是用户目录下的 `.nuget\packages\`。YamlDotNet 只在构建时解析配置。[miniz 3.1.2](https://github.com/richgel999/miniz/releases/tag/3.1.2) · [YamlDotNet 18.1.0](https://www.nuget.org/packages/YamlDotNet/18.1.0)
+Setup 使用 Windows 压缩 API 解包。构建脚本会校验 YamlDotNet 依赖包的摘要。离线构建时，将 `yamldotnet.18.1.0.nupkg` 放在 NuGet 缓存下的 `yamldotnet\18.1.0\` 中。缓存根目录取 `$env:NUGET_PACKAGES`，默认是用户目录下的 `.nuget\packages\`。YamlDotNet 只在构建时解析配置。[YamlDotNet 18.1.0](https://www.nuget.org/packages/YamlDotNet/18.1.0)
 
 构建签名需要 Windows SDK 的 SignTool 和可访问的证书私钥。当前证书的 SHA-256 指纹会嵌入 Setup，额外允许的轮换证书写入 `trustedPublisherSha256`。自动提权会校验签名和证书指纹。已以管理员身份运行的 Setup 可用于未签名的本地测试。
 
@@ -268,6 +267,6 @@ postUninstallCommand: '"C:\Program Files\Vendor\Cleanup.exe" --uninstall'
 
 ## 许可证
 
-安装器模板采用 MIT 许可证。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板及 miniz 的许可证嵌入 Setup 和卸载器。[MIT 许可证](LICENSE)
+安装器模板采用 MIT 许可证。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板的许可证嵌入 Setup 和卸载器。[MIT 许可证](LICENSE)
 
 使用MIT仅为了让闭源应用也能接入此安装器，请尽量不要二改此Installer，如有功能建议或需求，我们期待您的反馈和Issue。我们需要您的共建以让此项目更好。[提交 Issue](https://github.com/EricZhang233/EricSoftInstaller/issues)

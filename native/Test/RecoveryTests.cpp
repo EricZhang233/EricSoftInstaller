@@ -15,7 +15,7 @@ template<class Operation> static void Reject(Operation operation, const char* me
     throw std::runtime_error(message);
 }
 static fs::path FixtureBase() {
-    return fs::temp_directory_path() / L"eric" / L"installer-recovery-tests";
+    return fs::canonical(fs::temp_directory_path()) / L"eric" / L"installer-recovery-tests";
 }
 static std::wstring FixtureKey(const std::wstring& id) {
     return L"Software\\EricSoft\\InstallerRecovery.Test." + id;
@@ -116,7 +116,9 @@ static void Exercise(const fs::path& package, const fs::path& fixtures) {
     Install(options, package.wstring(), uninstaller, L"1.0.0");
     auto initial = Find(root.wstring(), options.owner);
     Require(initial && initial.version == L"1.0.0" && fs::exists(root / Manifest), "fresh registration or manifest missing");
-    Require(!fs::exists(desktop) && ShortcutTargets(menu.wstring(), app.wstring()), "default shortcuts are incorrect");
+    Require(!fs::exists(desktop), "unexpected default desktop shortcut");
+    Require(fs::is_regular_file(menu), "default Start menu shortcut is missing");
+    Require(ShortcutTargets(menu.wstring(), app.wstring()), "default Start menu shortcut target is incorrect");
     Require(!fs::exists(root / L"legacy-helper.exe"), "the updater must not be a loose installed file");
     fs::remove(app);
     fs::remove(menu);

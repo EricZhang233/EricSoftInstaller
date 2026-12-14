@@ -2,7 +2,6 @@ param(
     [string]$Config = 'installer.yaml',
     [Parameter(Mandatory)][string]$PayloadPath,
     [string]$DestinationPath,
-    [string]$MinizArchive,
     [ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$SignCertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$VerifyRecovery
@@ -46,7 +45,6 @@ function Build-Resource([string]$Name, [string]$Uninstaller) {
     $fileVersion = if (-not $Version) { '0.0.0.0' } elseif ($Version.Split('.').Count -eq 3) { $Version + '.0' } else { $Version }
     $lines = @(
         '#include <windows.h>',
-        ('103 RCDATA "' + (Join-Path $thirdParty 'LICENSE').Replace('\', '\\') + '"'),
         ('104 RCDATA "' + (Join-Path $PSScriptRoot 'LICENSE').Replace('\', '\\') + '"'),
         ('1 24 "' + (Join-Path $repo 'setup/setup.manifest').Replace('\', '\\') + '"'),
         '1 VERSIONINFO', ('FILEVERSION ' + $fileVersion.Replace('.', ',')), ('PRODUCTVERSION ' + $fileVersion.Replace('.', ',')),
@@ -74,9 +72,9 @@ function Build-Resource([string]$Name, [string]$Uninstaller) {
     if ($LASTEXITCODE -ne 0) { throw "Native resource compilation failed: $Name" }
     return $compiled
 }
-function Link([string]$Name, [string[]]$Objects, [string]$Resource, [string]$Subsystem = 'WINDOWS') {
+function Link([string]$Name, [string[]]$Objects, [string]$Resource, [string]$Subsystem = 'WINDOWS', [string[]]$Libraries = @()) {
     $destination = Join-Path $intermediate "$Name.exe"
-    & link.exe /NOLOGO /LTCG /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /GUARD:CF "/MACHINE:$($settings.architecture)" "/SUBSYSTEM:$Subsystem" /MANIFEST:NO "/OUT:$destination" @Objects $Resource kernel32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib propsys.lib uuid.lib bcrypt.lib comctl32.lib dwmapi.lib uxtheme.lib version.lib rstrtmgr.lib wintrust.lib crypt32.lib | Out-Host
+    & link.exe /NOLOGO /LTCG /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /GUARD:CF "/MACHINE:$($settings.architecture)" "/SUBSYSTEM:$Subsystem" /MANIFEST:NO "/OUT:$destination" @Objects $Resource kernel32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib propsys.lib uuid.lib bcrypt.lib comctl32.lib dwmapi.lib uxtheme.lib version.lib rstrtmgr.lib wintrust.lib crypt32.lib @Libraries | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Native link failed: $Name" }
     return $destination
 }
@@ -107,19 +105,9 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not $visualStudio) { throw "Visual C++ $($settings.architecture) build tools are required." }
     Import-Module (Join-Path $visualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
     Enter-VsDevShell -VsInstallPath $visualStudio -SkipAutomaticLocation -DevCmdArguments "-arch=$($settings.architecture) -host_arch=x64" | Out-Null
-    $sourceArchive = if ($MinizArchive) {
-        (Get-Item -LiteralPath (Expand-InstallerPath $MinizArchive $settings)).FullName
-    } else { Join-Path $intermediate 'miniz-3.1.2.zip' }
-    $sourceHash = 'f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a'
-    if (-not $MinizArchive) {
-        Invoke-WebRequest 'https://github.com/richgel999/miniz/releases/download/3.1.2/miniz-3.1.2.zip' -OutFile $sourceArchive -TimeoutSec 60
-    }
-    if ((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sourceHash) { throw 'miniz source integrity check failed.' }
-    $thirdParty = Join-Path $intermediate 'miniz'
-    [IO.Compression.ZipFile]::ExtractToDirectory($sourceArchive, $thirdParty)
     $versionHeader = Join-Path $intermediate 'InstallerProfile.h'
     Write-NativeProfile $configuration $versionHeader
-    $common = @('/nologo', '/std:c++20', '/O1', '/GL', '/Gy', '/Gw', '/MT', '/EHsc', '/utf-8', '/W4', '/WX', '/DUNICODE', '/D_UNICODE', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', "/FI$versionHeader", "/I$thirdParty", '/DMINIZ_NO_ARCHIVE_WRITING_APIS', '/DMINIZ_NO_ZLIB_APIS', '/DMINIZ_NO_STDIO')
+    $common = @('/nologo', '/std:c++20', '/O1', '/GL', '/Gy', '/Gw', '/MT', '/EHsc', '/utf-8', '/W4', '/WX', '/DUNICODE', '/D_UNICODE', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', "/FI$versionHeader")
     $shared = Compile 'setup.core/Installation.cpp' 'Installation'
     $transaction = Compile 'setup.core/Transaction.cpp' 'Transaction'
     $window = Compile 'setup/Window.cpp' 'Window'
@@ -128,9 +116,6 @@ try {
     $uninstallResource = Build-Resource 'Uninstall' ''
     $uninstallPath = Link 'Uninstall' @($shared, $transaction, $window, $uninstall, $uninstallEntry) $uninstallResource
     Sign-InstallerFile $uninstallPath
-    $compression = Join-Path $intermediate 'miniz.obj'
-    & cl.exe /nologo /O1 /GL /Gy /Gw /MT /TC /W0 /D_CRT_SECURE_NO_WARNINGS /DMINIZ_NO_ARCHIVE_WRITING_APIS /DMINIZ_NO_ZLIB_APIS /DMINIZ_NO_STDIO /c (Join-Path $thirdParty 'miniz.c') "/Fo$compression"
-    if ($LASTEXITCODE -ne 0) { throw 'Native ZIP library compilation failed.' }
     $install = Compile 'setup.core/Installer.cpp' 'Installer'
     $setupDefines = @()
     $pageObjects = @{}
@@ -147,13 +132,13 @@ try {
     }
     $entry = Compile 'setup/Entry.cpp' 'SetupEntry' $setupDefines
     $resource = Build-Resource 'Setup' $uninstallPath
-    $installerPath = Link 'Setup' (@($shared, $transaction, $window, $install, $uninstall, $entry, $compression) + @($pageObjects.Values)) $resource
+    $installerPath = Link 'Setup' (@($shared, $transaction, $window, $install, $uninstall, $entry) + @($pageObjects.Values)) $resource -Libraries cabinet.lib
     Add-SetupPayload $installerPath $sourceZip $settings
     Sign-InstallerFile $installerPath
     if ($VerifyRecovery) {
         $tests = Compile 'Test/RecoveryTests.cpp' 'RecoveryTests'
         $testShared = Compile 'setup.core/Installation.cpp' 'TestInstallation' @('/DSETUP_RECOVERY_TEST')
-        $testPath = Link 'RecoveryTests' @($testShared, $transaction, $install, $uninstall, $tests, $compression) $resource 'CONSOLE'
+        $testPath = Link 'RecoveryTests' @($testShared, $transaction, $install, $uninstall, $tests) $resource 'CONSOLE' -Libraries cabinet.lib
         & $testPath $installerPath
         if ($LASTEXITCODE -ne 0) { throw 'Native transaction recovery tests failed.' }
     }

@@ -1125,7 +1125,7 @@ bool ShortcutTargets(const std::wstring& destination, const std::wstring& execut
         std::unique_ptr<IPersistFile, void(*)(IPersistFile*)> file(persisted, [](auto p) { p->Release(); });
         Check(SUCCEEDED(file->Load(destination.c_str(), STGM_READ)), "LoadShortcut");
         wchar_t target[32768]{};
-        Check(SUCCEEDED(link->GetPath(target, 32768, nullptr, SLGP_RAWPATH)), "GetShortcutPath");
+        Check(link->GetPath(target, 32768, nullptr, 0) == S_OK, "GetShortcutPath");
         return Same(target, executable);
     } catch (...) { return false; }
 }

@@ -815,29 +815,14 @@ function Write-NativeProfile($Configuration, [string]$Destination) {
 }
 
 function Add-SetupPayload([string]$Installer, [string]$Zip, $Settings) {
+    if (-not ('PayloadArchive' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'PayloadArchive.cs')
+    }
     $source = [IO.Compression.ZipFile]::OpenRead($Zip)
     try {
         Assert-PayloadEntries $source.Entries $Settings
-        $output = [IO.File]::Open($Installer, 'Open', 'ReadWrite', 'None')
-        try {
-            $output.Position = $output.Length
-            $archive = [IO.Compression.ZipArchive]::new($output, 'Create', $true)
-            try {
-                foreach ($entry in $source.Entries) {
-                    $copy = $archive.CreateEntry($entry.FullName.Replace('\', '/'))
-                    $copy.LastWriteTime = $entry.LastWriteTime
-                    $input = $entry.Open()
-                    try {
-                        $target = $copy.Open()
-                        try { $input.CopyTo($target) } finally { $target.Dispose() }
-                    } finally { $input.Dispose() }
-                }
-            } finally { $archive.Dispose() }
-            $output.Flush($true)
-        } finally { $output.Dispose() }
+        [PayloadArchive]::Append($Installer, $source)
     } finally { $source.Dispose() }
-    $check = [IO.Compression.ZipFile]::OpenRead($Installer)
-    try { Assert-PayloadEntries $check.Entries $Settings } finally { $check.Dispose() }
 }
 
 function Remove-BuildWorkspace([string]$Directory) {
