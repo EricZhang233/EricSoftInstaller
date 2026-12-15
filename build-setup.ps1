@@ -1,10 +1,14 @@
+[CmdletBinding(DefaultParameterSetName = 'Setup')]
 param(
     [string]$Config = 'installer.yaml',
-    [Parameter(Mandatory)][string]$PayloadPath,
+    [Parameter(Mandatory, ParameterSetName = 'Setup')]
+    [Parameter(ParameterSetName = 'Demo')]
+    [string]$PayloadPath,
     [string]$DestinationPath,
     [ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$SignCertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
-    [switch]$VerifyRecovery
+    [Parameter(ParameterSetName = 'Setup')][switch]$VerifyRecovery,
+    [Parameter(Mandatory, ParameterSetName = 'Demo')][switch]$DemoMode
 )
 $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot/Configuration.psm1" -Force
@@ -19,18 +23,22 @@ if ($SignCertificateThumbprint) {
 $Version = $settings.version
 $repo = Join-Path $PSScriptRoot 'native'
 $intermediate = Join-Path ([IO.Path]::GetTempPath()) ('EricSoftInstaller-' + [guid]::NewGuid().ToString('N'))
-$payload = Get-Item -LiteralPath (Expand-InstallerPath $PayloadPath $settings)
+$payload = if ($PayloadPath) { Get-Item -LiteralPath (Expand-InstallerPath $PayloadPath $settings) }
+if (-not $DemoMode -and -not $payload) { throw 'A Setup build requires -PayloadPath.' }
 if ($DestinationPath) {
     $DestinationPath = Expand-InstallerPath $DestinationPath $settings
 } else {
-    $parent = if ($payload.PSIsContainer) { $payload.Parent.FullName } else { $payload.DirectoryName }
+    $parent = if (-not $payload) { (Get-Location).Path }
+        elseif ($payload.PSIsContainer) { $payload.Parent.FullName }
+        else { $payload.DirectoryName }
     $name = [IO.Path]::GetFileNameWithoutExtension($settings.mainExecutable)
     $suffix = if ($Version) { "_$Version" } else { '' }
-    $DestinationPath = Join-Path $parent "$($name)_Setup$suffix.exe"
+    $kind = if ($DemoMode) { 'Demo' } else { 'Setup' }
+    $DestinationPath = Join-Path $parent "${name}_$kind$suffix.exe"
 }
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DestinationPath)
-if ($destination -ieq $payload.FullName -or ($payload.PSIsContainer -and
-        $destination.StartsWith($payload.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) {
+if ($payload -and ($destination -ieq $payload.FullName -or ($payload.PSIsContainer -and
+        $destination.StartsWith($payload.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)))) {
     throw 'The installer destination must be outside the payload.'
 }
 function Compile([string]$Source, [string]$Name, [string[]]$Extra = @()) {
@@ -39,6 +47,83 @@ function Compile([string]$Source, [string]$Name, [string[]]$Extra = @()) {
     & cl.exe @common @Extra /c $sourcePath "/Fo$object" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $Source" }
     return $object
+}
+function Get-DefaultInstallerIcon {
+    $path = Join-Path $intermediate 'DefaultInstaller.ico'
+    if ([IO.File]::Exists($path)) { return $path }
+    if (-not ('InstallerSystemIcon' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class InstallerSystemIcon {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindResource(IntPtr module, IntPtr name, IntPtr type);
+    [DllImport("kernel32.dll")] private static extern IntPtr LoadResource(IntPtr module, IntPtr resource);
+    [DllImport("kernel32.dll")] private static extern IntPtr LockResource(IntPtr resource);
+    [DllImport("kernel32.dll")] private static extern uint SizeofResource(IntPtr module, IntPtr resource);
+    [DllImport("kernel32.dll")] private static extern bool FreeLibrary(IntPtr module);
+
+    private static byte[] ReadResource(IntPtr module, int id, int type) {
+        IntPtr resource = FindResource(module, (IntPtr)id, (IntPtr)type);
+        if (resource == IntPtr.Zero) return Array.Empty<byte>();
+        IntPtr data = LockResource(LoadResource(module, resource));
+        int size = checked((int)SizeofResource(module, resource));
+        if (data == IntPtr.Zero || size == 0) return Array.Empty<byte>();
+        byte[] bytes = new byte[size];
+        Marshal.Copy(data, bytes, 0, size);
+        return bytes;
+    }
+
+    public static bool Export(string file, string destination) {
+        const uint LoadAsDataFile = 2;
+        const int Icon = 3, GroupIcon = 14, MainIconGroup = 1;
+        const int HeaderSize = 6, GroupEntrySize = 14, FileEntrySize = 16;
+        IntPtr module = LoadLibraryEx(file, IntPtr.Zero, LoadAsDataFile);
+        if (module == IntPtr.Zero) return false;
+        try {
+            byte[] group = ReadResource(module, MainIconGroup, GroupIcon);
+            if (group.Length < HeaderSize) return false;
+            int count = BitConverter.ToUInt16(group, 4);
+            if (count == 0 || group.Length < HeaderSize + count * GroupEntrySize) return false;
+            byte[][] frames = new byte[count][];
+            for (int index = 0; index < count; index++) {
+                int entry = HeaderSize + index * GroupEntrySize;
+                int id = BitConverter.ToUInt16(group, entry + 12);
+                frames[index] = ReadResource(module, id, Icon);
+                if (frames[index].Length == 0) return false;
+            }
+
+            using (var writer = new BinaryWriter(File.Create(destination))) {
+                writer.Write(group, 0, HeaderSize);
+                int offset = HeaderSize + count * FileEntrySize;
+                for (int index = 0; index < count; index++) {
+                    int entry = HeaderSize + index * GroupEntrySize;
+                    // The ICO directory stores a file offset in place of the resource ID.
+                    writer.Write(group, entry, 8);
+                    writer.Write(frames[index].Length);
+                    writer.Write(offset);
+                    offset += frames[index].Length;
+                }
+                foreach (byte[] frame in frames) writer.Write(frame);
+            }
+            return true;
+        } finally { FreeLibrary(module); }
+    }
+}
+'@
+    }
+    $windowsInstaller = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+    if (-not [InstallerSystemIcon]::Export($windowsInstaller, $path)) {
+        Add-Type -AssemblyName System.Drawing.Common
+        $stream = [IO.File]::Create($path)
+        try { [Drawing.SystemIcons]::Application.Save($stream) }
+        finally { $stream.Dispose() }
+    }
+    return $path
 }
 function Build-Resource([string]$Name, [string]$Uninstaller) {
     $resource = Join-Path $intermediate "$Name.rc"
@@ -58,13 +143,15 @@ function Build-Resource([string]$Name, [string]$Uninstaller) {
     $lines += 'END', 'END', 'BLOCK "VarFileInfo"', 'BEGIN', 'VALUE "Translation", 0x409, 1200', 'END', 'END'
     if ($Uninstaller) { $lines += '102 RCDATA "' + $Uninstaller.Replace('\', '\\') + '"' }
     $baseLines = $lines
-    if ($configuration.Icon) { $lines += '100 ICON "' + $configuration.Icon.Replace('\', '\\') + '"' }
+    $iconPath = if ($configuration.Icon) { $configuration.Icon } else { Get-DefaultInstallerIcon }
+    $lines += '100 ICON "' + $iconPath.Replace('\', '\\') + '"'
     [IO.File]::WriteAllLines($resource, $lines, [Text.UTF8Encoding]::new($false))
     $compiled = Join-Path $intermediate "$Name.res"
     $PSNativeCommandUseErrorActionPreference = $false
     $diagnostics = & rc.exe /nologo /c65001 "/fo$compiled" $resource 2>&1
     if ($LASTEXITCODE -ne 0 -and $configuration.Icon) {
-        [IO.File]::WriteAllLines($resource, $baseLines, [Text.UTF8Encoding]::new($false))
+        $lines = $baseLines + ('100 ICON "' + (Get-DefaultInstallerIcon).Replace('\', '\\') + '"')
+        [IO.File]::WriteAllLines($resource, $lines, [Text.UTF8Encoding]::new($false))
         $diagnostics = & rc.exe /nologo /c65001 "/fo$compiled" $resource 2>&1
         if ($LASTEXITCODE -eq 0) { $configuration.Icon = $null }
     }
@@ -88,17 +175,19 @@ function Sign-InstallerFile([string]$Path) {
 
 New-Item -ItemType Directory -Path $intermediate | Out-Null
 try {
-    $sourceZip = $payload.FullName
-    if ($payload.PSIsContainer) {
-        if ($payload.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-            (Get-ChildItem -LiteralPath $payload.FullName -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })) {
-            throw 'The payload directory contains a reparse point.'
+    if (-not $DemoMode) {
+        $sourceZip = $payload.FullName
+        if ($payload.PSIsContainer) {
+            if ($payload.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+                (Get-ChildItem -LiteralPath $payload.FullName -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })) {
+                throw 'The payload directory contains a reparse point.'
+            }
+            $sourceZip = Join-Path $intermediate 'payload.zip'
+            [IO.Compression.ZipFile]::CreateFromDirectory($payload.FullName, $sourceZip)
         }
-        $sourceZip = Join-Path $intermediate 'payload.zip'
-        [IO.Compression.ZipFile]::CreateFromDirectory($payload.FullName, $sourceZip)
+        $source = [IO.Compression.ZipFile]::OpenRead($sourceZip)
+        try { Assert-PayloadEntries $source.Entries $settings } finally { $source.Dispose() }
     }
-    $source = [IO.Compression.ZipFile]::OpenRead($sourceZip)
-    try { Assert-PayloadEntries $source.Entries $settings } finally { $source.Dispose() }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
     $vcComponent = if ($settings.architecture -eq 'arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
     $visualStudio = & $vswhere -latest -products '*' -requires $vcComponent -property installationPath
@@ -108,16 +197,11 @@ try {
     $versionHeader = Join-Path $intermediate 'InstallerProfile.h'
     Write-NativeProfile $configuration $versionHeader
     $common = @('/nologo', '/std:c++20', '/O1', '/GL', '/Gy', '/Gw', '/MT', '/EHsc', '/utf-8', '/W4', '/WX', '/DUNICODE', '/D_UNICODE', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00', '/D_CRT_SECURE_NO_WARNINGS', "/FI$versionHeader")
+    $demoDefines = @()
+    if ($DemoMode) { $demoDefines += '/DSETUP_DEMO' }
     $shared = Compile 'setup.core/Installation.cpp' 'Installation'
-    $transaction = Compile 'setup.core/Transaction.cpp' 'Transaction'
-    $window = Compile 'setup/Window.cpp' 'Window'
-    $uninstall = Compile 'setup.core/Uninstaller.cpp' 'Uninstaller'
-    $uninstallEntry = Compile 'setup/Entry.cpp' 'UninstallEntry' @('/DSETUP_UNINSTALL')
-    $uninstallResource = Build-Resource 'Uninstall' ''
-    $uninstallPath = Link 'Uninstall' @($shared, $transaction, $window, $uninstall, $uninstallEntry) $uninstallResource
-    Sign-InstallerFile $uninstallPath
-    $install = Compile 'setup.core/Installer.cpp' 'Installer'
-    $setupDefines = @()
+    $window = Compile 'setup/Window.cpp' 'Window' $demoDefines
+    $setupDefines = $demoDefines
     $pageObjects = @{}
     foreach ($page in @(
         @{ File = $configuration.HomeFile; Name = 'HomePage'; Define = '/DSETUP_HOME_PAGE' },
@@ -127,10 +211,25 @@ try {
         if (-not $page.File) { continue }
         $setupDefines += $page.Define
         if (-not $pageObjects.ContainsKey($page.File)) {
-            $pageObjects[$page.File] = Compile $page.File $page.Name @('/I' + (Join-Path $repo 'setup'))
+            $pageObjects[$page.File] = Compile $page.File $page.Name (@('/I' + (Join-Path $repo 'setup')) + $demoDefines)
         }
     }
     $entry = Compile 'setup/Entry.cpp' 'SetupEntry' $setupDefines
+    if ($DemoMode) {
+        $resource = Build-Resource 'Demo' ''
+        $demoPath = Link 'Demo' (@($shared, $window, $entry) + @($pageObjects.Values)) $resource
+        Sign-InstallerFile $demoPath
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+        [IO.File]::Move($demoPath, $destination, $true)
+        return Get-Item -LiteralPath $destination
+    }
+    $transaction = Compile 'setup.core/Transaction.cpp' 'Transaction'
+    $uninstall = Compile 'setup.core/Uninstaller.cpp' 'Uninstaller'
+    $uninstallEntry = Compile 'setup/Entry.cpp' 'UninstallEntry' @('/DSETUP_UNINSTALL')
+    $uninstallResource = Build-Resource 'Uninstall' ''
+    $uninstallPath = Link 'Uninstall' @($shared, $transaction, $window, $uninstall, $uninstallEntry) $uninstallResource
+    Sign-InstallerFile $uninstallPath
+    $install = Compile 'setup.core/Installer.cpp' 'Installer'
     $resource = Build-Resource 'Setup' $uninstallPath
     $installerPath = Link 'Setup' (@($shared, $transaction, $window, $install, $uninstall, $entry) + @($pageObjects.Values)) $resource -Libraries cabinet.lib
     Add-SetupPayload $installerPath $sourceZip $settings

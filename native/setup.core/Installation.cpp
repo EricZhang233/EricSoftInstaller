@@ -136,7 +136,7 @@ std::wstring BuiltInText(const std::string& key) { return ResolveText(key, false
 std::wstring LabeledText(const std::string& key, const std::wstring& value) {
     auto label = Text(key);
     if (label.empty() || value.empty()) return {};
-    return label + L": " + value;
+    return label + (value.find(L'\n') == std::wstring::npos ? L": " : L":\r\n") + value;
 }
 fs::path TemporaryDirectory() {
     wchar_t path[32768]{};
@@ -574,6 +574,28 @@ std::vector<DataTarget> UninstallDataTargets(const Options& options) {
     }
     return targets;
 }
+static std::wstring DataDisplayPath(const DataTarget& target) {
+    if (target.kind != DataKind::Registry) return target.path;
+    return std::wstring(target.hive == HKEY_CURRENT_USER ? L"HKCU\\" : L"HKLM\\") + target.path;
+}
+std::vector<std::wstring> UninstallDataPlan(const Options& options) {
+    std::vector<std::wstring> plan;
+    for (const auto& target : UninstallDataTargets(options)) {
+        std::wstring kind = target.kind == DataKind::Directory ? L"D" : target.kind == DataKind::File ? L"F" : L"R";
+        plan.push_back(kind + L"\t" + DataDisplayPath(target) + L"\t" + std::to_wstring(target.view) +
+            (target.value ? L"\t" + *target.value : L""));
+    }
+    return plan;
+}
+std::wstring UninstallDataSummary(const Options& options) {
+    std::wstring summary;
+    for (const auto& target : UninstallDataTargets(options)) {
+        if (!summary.empty()) summary += L"\r\n";
+        summary += DataDisplayPath(target);
+        if (target.value) summary += L" [" + *target.value + L"]";
+    }
+    return summary;
+}
 Record SelectInstallation(Options& options) {
     auto installed = RegisteredInstallation(options.owner);
     options.extract = false;
@@ -584,11 +606,6 @@ Record SelectInstallation(Options& options) {
         options.menu = !installed.menu.empty();
     }
     return installed;
-}
-std::wstring UpgradeSummary(const Record& installed, const std::wstring& target) {
-    if (installed.version.empty()) return LabeledText("Installer_Version", target);
-    if (target.empty()) return LabeledText("Installer_InstalledVersion", installed.version);
-    return installed.version + L" → " + target;
 }
 static void Set(HKEY key, const wchar_t* name, const std::wstring& value) {
     Check(RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()), static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS, "RegSetValueEx");
@@ -1172,6 +1189,39 @@ DWORD Run(const std::wstring& executable, const std::wstring& arguments, bool el
     DWORD exitCode = 1;
     Check(GetExitCodeProcess(process, &exitCode) != 0, "GetExitCodeProcess");
     return exitCode;
+}
+bool PostActionEnabled(const PostActionSetting& action, std::optional<bool> choice) {
+    return action.mode == PostActionPolicy::Required ||
+        (action.mode != PostActionPolicy::Disabled && choice.value_or(action.mode == PostActionPolicy::Checked));
+}
+void StartPostAction(const PostActionSetting& action, const std::wstring& root, const wchar_t* name) noexcept {
+    try {
+        std::wstring expanded(32767, L'\0');
+        DWORD length = ExpandEnvironmentStringsW(action.executable, expanded.data(), static_cast<DWORD>(expanded.size()));
+        Check(length != 0 && length <= expanded.size(), "ExpandPostActionExecutable");
+        expanded.resize(length - 1);
+        constexpr std::wstring_view installPrefix = L"{installDir}";
+        fs::path executable;
+        if (expanded.starts_with(installPrefix) && expanded.size() > installPrefix.size() &&
+            (expanded[installPrefix.size()] == L'\\' || expanded[installPrefix.size()] == L'/')) {
+            executable = Owned(root, expanded.substr(installPrefix.size() + 1));
+        } else {
+            executable = fs::path(expanded);
+            if (!executable.is_absolute()) {
+                if (executable.empty() || executable != executable.filename() || executable == L"." || executable == L"..")
+                    throw std::runtime_error("INVALID_POST_ACTION_EXECUTABLE");
+                if (!executable.has_extension()) executable += L".exe";
+                wchar_t system[MAX_PATH]{};
+                UINT size = GetSystemDirectoryW(system, MAX_PATH);
+                Check(size != 0 && size < MAX_PATH, "GetSystemDirectory");
+                executable = fs::path(system) / executable;
+            }
+        }
+        Run(executable.wstring(), ExpandInstallDirectory(action.arguments, root), false, false);
+        Log(std::wstring(L"Started ") + name + L" command");
+    } catch (const std::exception& error) {
+        Log(std::wstring(name) + L" command could not start: " + Wide(error.what()));
+    }
 }
 bool VerifyPublisher(const std::wstring& path, HANDLE image) {
     if (TrustedPublishers.empty()) return false;

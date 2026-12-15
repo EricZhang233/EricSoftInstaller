@@ -1,11 +1,15 @@
+<p align="right"><strong>简体中文</strong> · <a href=".github/readme_res/README.en.md">English</a></p>
+
 # EricSoftInstaller
 
 EricSoftInstaller 用一份 YAML 配置把 Windows 应用打包成单个 Setup EXE，支持图形和静默安装、原地升级、修复及卸载。完整安装会登记到 Windows 的已安装应用列表，并部署配套卸载器。安装包也可以开启只解压模式。
 
+安装器采用原生 C++ / Win32 实现，提供 WinUI 3 风格界面。安装器本体使用 Windows 自带组件，运行时无需额外预装 WPF、.NET、Windows App SDK 或 VC++ Redistributable。应用载荷的运行要求由宿主项目决定。
+
 ## 接入和打包
 
 1. 将源码放入宿主项目的 `installer` 目录，使构建脚本位于 `installer\build-setup.ps1`。保留构建脚本、配置、许可文件和 `native` 目录的相对位置。以下示例对应 `main` 分支，使用发行版时请参考对应标签的 README。[下载当前源码](https://github.com/EricZhang233/EricSoftInstaller/archive/refs/heads/main.zip) · [发行版本](https://github.com/EricZhang233/EricSoftInstaller/releases)
-2. 在 [installer.yaml](installer.yaml) 填写 `productName`、`productId` 和 `mainExecutable`。应用升级时沿用同一 `productId`、主程序文件名和安装范围。其余配置项的用法和默认值见 YAML 注释。
+2. 在 `installer.yaml` 填写 `productName`、`productId` 和 `mainExecutable`。建议保留双语注释，直接在已有键下填写或替换值。列表或映射可将 `[]` 或 `{}` 换成缩进条目。应用升级时沿用同一 `productId`、主程序文件名和安装范围。 [配置模板](installer.yaml)
 3. 准备能直接运行的应用目录或 ZIP。把主程序和 `companionExecutables` 中列出的辅助 EXE 放在载荷根目录。构建须使用 Windows 上的 PowerShell 7.3 或更新版本，并安装 Visual Studio C++ 工具和 Windows SDK。`architecture` 选择 x64、x86 或 ARM64，工具链和载荷须与目标架构兼容。
 
 以下示例的主程序位于 `dist\app\SampleApp.exe`。`publisher` 和 `version` 是可选项，后续示例沿用这里的产品信息。
@@ -26,16 +30,17 @@ pwsh -NoProfile -File .\installer\build-setup.ps1 -Config .\installer\installer.
 
 | 构建参数 | 用途 |
 | --- | --- |
-| `-PayloadPath` | 必填。传应用目录或 ZIP。 |
+| `-PayloadPath` | 正式构建必填。传应用目录或 ZIP。 |
 | `-Config` | 传 YAML 路径，默认读取当前工作目录的 `installer.yaml`。 |
-| `-DestinationPath` | 指定输出 EXE。路径须在载荷之外。默认在载荷旁生成 `<主程序文件名去掉扩展名>_Setup_<版本>.exe`，`version` 留空时省略版本后缀。 |
-| `-SignCertificateThumbprint` | 用 40 个十六进制字符的证书指纹选择 `Cert:\CurrentUser\My` 中的签名证书。先签内嵌卸载器，再签成品 Setup，构建会验签。 |
+| `-DestinationPath` | 指定输出 EXE。传入载荷时，输出路径须在载荷之外。Setup 默认在载荷旁生成 `<主程序文件名去掉扩展名>_Setup_<版本>.exe`，`version` 留空时省略版本后缀。 |
+| `-SignCertificateThumbprint` | 用 40 个十六进制字符的证书指纹选择 `Cert:\CurrentUser\My` 中的签名证书。Setup 构建先签内嵌卸载器，再签成品。Demo 构建签预览 EXE。两种构建都会验签。 |
 | `-TimestampUrl` | Authenticode RFC 3161 时间戳服务。 |
 | `-VerifyRecovery` | 构建当前用户安装包时运行原生生命周期和中断恢复测试。 |
+| `-DemoMode` | 构建独立页面预览程序。默认文件名使用 `_Demo`，并沿用 Setup 的版本后缀规则。省略 `-PayloadPath` 时输出到当前目录。 |
 
 构建参数中的相对路径以当前工作目录为基准。`-PayloadPath` 和 `-DestinationPath` 可使用路径占位符，`-Config` 接收实际的 YAML 路径。YAML 内的 `icon`、`homeFile`、`eulaFile` 和 `customFile` 使用配置文件所在目录下的相对路径。
 
-构建会检查主程序、`companionExecutables` 和 `requiredPayloadFiles` 是否存在。载荷命中 `excludedPayloadPatterns` 时构建失败，可先在应用的打包步骤清理匹配项。载荷上限为 100,000 个 ZIP 条目、单文件 4 GiB、解压后总计 8 GiB。
+正式构建会检查主程序、`companionExecutables` 和 `requiredPayloadFiles` 是否存在。载荷命中 `excludedPayloadPatterns` 时构建失败，可先在应用的打包步骤清理匹配项。载荷上限为 100,000 个 ZIP 条目、单文件 4 GiB、解压后总计 8 GiB。
 
 Setup 使用 Windows 压缩 API 解包。构建脚本会校验 YamlDotNet 依赖包的摘要。离线构建时，将 `yamldotnet.18.1.0.nupkg` 放在 NuGet 缓存下的 `yamldotnet\18.1.0\` 中。缓存根目录取 `$env:NUGET_PACKAGES`，默认是用户目录下的 `.nuget\packages\`。YamlDotNet 只在构建时解析配置。[YamlDotNet 18.1.0](https://www.nuget.org/packages/YamlDotNet/18.1.0)
 
@@ -66,7 +71,7 @@ version:
 
 `.exe` 优先读取数字产品版本，无法取得时读取数字文件版本。可用 `field: ProductVersion` 或 `field: FileVersion` 指定字段。以上相对路径以 `installer.yaml` 所在目录为基准，构建读到的应用版本可通过 `{version}` 引用。
 
-ESI 的发行版本由 [esi-version.cpp](esi-version.cpp) 中的 `esi::Version` 管理。ESI 发版时更新此文件并使用同号标签 `esi-v<版本>`，例如 `esi-v1.0.0`。构建时将此版本写入 Setup 和卸载器的 `ESIVersion` 资源字段，运行时也会记录在日志中。
+ESI 的发行版本由 `esi::Version` 管理。发行标签使用 `v<版本>`，例如 `v1.0.0`。构建时将此版本写入 Setup、卸载器和 Demo 的 `ESIVersion` 资源字段，安装和卸载日志也会记录该版本。 [引擎版本源码](esi-version.cpp)
 
 ## 路径、范围与数据
 
@@ -74,7 +79,7 @@ ESI 的发行版本由 [esi-version.cpp](esi-version.cpp) 中的 `esi::Version` 
 
 | 模式 | 只写模式时的默认目录 | 登记和快捷方式 |
 | --- | --- | --- |
-| `{AppData}` | `%LocalAppData%\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
+| `{AppData}` | `%LocalAppData%\Programs\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
 | `{UserPrograms}` | `%LocalAppData%\Programs\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
 | `{ProgramFiles}` | 对应架构的 `Program Files\<应用目录名>` | `HKLM`、公共桌面和公共开始菜单 |
 
@@ -95,7 +100,7 @@ defaultInstallSubdirectory: '{UserPrograms}\{publisher}\{productName}'
 - **应用数据**由宿主创建。用 `dataLocations` 列出卸载时可清理的应用数据，默认是空列表。
 - **安装目录内的数据**可通过 `protectedPaths` 声明需要保留的顶层文件或目录。载荷包含这些名称时构建失败。部署时，如果新载荷的文件路径与已有的非安装器管理文件冲突，安装或升级会停止并保留已有文件。
 
-通过界面选择「删除数据」或传入 `--remove-data` 时，卸载器才会清理 `dataLocations`。目录项连同其内容一起清理，文件项删除指定文件。注册表路径须位于 `HKCU\Software` 或 `HKLM\Software` 下的应用专用键，可用 `value` 仅删除某个值。文件路径支持 `%ProgramData%`、`%LocalAppData%` 和 `%AppData%`，其中用户路径与 `HKCU` 按发起操作的用户解析。注册表可用 `view: 32` 或 `view: 64` 选择视图，省略时使用卸载器进程的默认视图。
+在确认页取消勾选「保留数据」或传入 `--remove-data` 时，卸载器会清理 `dataLocations`。目录项连同其内容一起清理，文件项删除指定文件。注册表路径须位于 `HKCU\Software` 或 `HKLM\Software` 下的应用专用键，可用 `value` 仅删除某个值。文件路径支持 `%ProgramData%`、`%LocalAppData%` 和 `%AppData%`，其中用户路径与 `HKCU` 按发起操作的用户解析。注册表可用 `view: 32` 或 `view: 64` 选择视图，省略时使用卸载器进程的默认视图。
 
 按应用实际写入的位置填写。以下配置假定示例应用将数据和缓存保存在 `%LocalAppData%\Example.SampleApp`，并在 `Preferences` 键下写入 `RetrySeconds`。
 
@@ -169,7 +174,9 @@ startupArguments:
 
 载荷部署完成后，安装器向对应注册表根项下的 `Software\Microsoft\Windows\CurrentVersion\Run` 写入命令，值名取自 `startupValueName`。`system` 需要系统注册表写入权限，自启程序和安装事务目录须受文件权限保护。可选模式从实际注册表读取状态，升级时保留启用状态并按配置迁移。切到 `off` 或卸载时会清理安装器可识别的自启项。
 
-安装包的 `allowSameVersion` 默认是 `true`，允许覆盖安装相同版本。`allowDowngrade` 默认是 `false`，禁止较低版本覆盖较高版本。两项均接受 `true` 或 `false`，省略、留空或格式无效时采用默认值。图形安装和静默升级使用同一规则，静默调用被版本规则拒绝时返回 `1`。
+### 版本变更与解压
+
+安装包的 `allowSameVersion` 默认是 `true`，允许覆盖安装相同版本。`allowDowngrade` 默认是 `false`，禁止较低版本覆盖较高版本。两项均接受 `true` 或 `false`，省略、留空或格式无效时采用默认值。「版本变更」页并排显示已安装版本和目标版本。版本规则禁止继续时，界面会显示原因并禁用继续按钮，静默调用返回 `1`。
 
 Setup 按数字逐段比较应用版本和 Windows 登记的版本。三段版本的第四段视为 `0`，例如 `1.2.3` 与 `1.2.3.0` 视为同一版本。首次安装或缺少可比较的应用版本时跳过比较。
 
@@ -189,13 +196,13 @@ Setup 按数字逐段比较应用版本和 Windows 登记的版本。三段版�
 
 ## 原生自定义页面
 
-`homeFile`、`eulaFile` 和 `customFile` 接受相对于 `installer.yaml` 的 `.cpp` 文件路径。构建时将源码编译进 Setup EXE。路径留空、文件缺失或扩展名不匹配时使用标准流程。提供源码时，编译或入口定义有误会报告构建错误。
+`homeFile`、`eulaFile` 和 `customFile` 接受相对于 `installer.yaml` 的 `.cpp` 文件路径。构建时将源码编译进 Setup 或 Demo EXE。路径留空、文件缺失或扩展名不匹配时使用标准流程。提供源码时，编译或入口定义有误会报告构建错误。
 
 ### 首页内容区
 
 `homeFile` 包含 [InstallerPage.h](native/setup/InstallerPage.h)，并定义 `void setup::DrawHomePage(const setup::InstallerHomeContext&)`。在 `context.content` 中创建 Win32 控件，可读取 `context.dpi` 调整尺寸，并使用 `context.font`。标题、版本和底部操作由安装器绘制，首页只需要绘制回调。留空时显示原有的欢迎或已安装提示。
 
-`showHomeIcon` 默认开启。设为 `false` 时隐藏 Setup 首页标题右侧的 ICO，`icon` 仍作为 EXE 和窗口图标使用。
+`showHomeIcon` 默认开启。设为 `false` 时隐藏 Setup 首页标题右侧的 ICO，`icon` 仍作为 EXE 和窗口图标使用。Setup、卸载器和 Demo 共用 `icon`。留空、缺失或格式无效时，优先嵌入 Windows Installer（`msiexec.exe`）的完整图标资源组，保留系统提供的尺寸和色深。
 
 ### EULA 和 Custom
 
@@ -209,7 +216,9 @@ Setup 按数字逐段比较应用版本和 Windows 登记的版本。三段版�
 | `draw` | 在 `context.content` 中创建和布局 Win32 控件。用 `GetClientRect` 取得可用区域，可使用 `context.dpi` 和 `context.font` 沿用安装器缩放和字体。 |
 | `canContinue` | 根据页面状态返回是否允许「下一步」。页面创建后、收到控件通知时和翻页前都会调用。返回 `false` 会禁用按钮。 |
 | `onContinue` | 可选。`canContinue` 返回 `true` 且用户点击「下一步」后执行，可保存用户选择。 |
-| `title` | 可选。由 C++ 返回页面标题 `const wchar_t*`，例如按 Windows 界面语言选择字符串常量。返回空值时隐藏标题。 |
+| `title` | 可选。由 C++ 返回页面标题 `const wchar_t*`。省略回调或返回空值、空字符串或纯空白时，使用本地化预置标题。 |
+
+EULA 的预置标题是「最终用户许可协议」，Custom 的预置标题是「自定义页面」。可在 `text` 的语言区覆盖 `Installer_EulaTitle` 和 `Installer_CustomTitle`。Setup 和 Demo 使用相同规则。
 
 页面代码主动改变控件状态后，可调用 `context.RefreshNavigation()` 请求重新判断。返回或系统外观变化可能重建页面，需要保留的输入应存放在控件之外。`context.installDirectory` 在回调期间有效，EULA 页显示时可能还未选定最终路径，Custom 页接收已经部署的目标路径。静默调用跳过两页。
 
@@ -237,6 +246,8 @@ Start-Process -FilePath $setupPath -ArgumentList @(
 
 在 Windows 的已安装应用列表启动卸载，也可直接运行安装目录内的 `uninstallerName`（默认 `Uninstall.exe`）。直接发起静默卸载时，选择 `--keep-data` 或 `--remove-data`。`defaultKeepData` 控制图形卸载选项的初始值，也用于登记给 Windows 的静默卸载命令。
 
+配置多条 `dataLocations` 时，确认页和结果页都从「应用数据位置」标题下一行列出全部位置。卸载结果同时显示程序目录和应用数据位置，保留或删除数据时均显示两项。空列表显示「未配置」。
+
 自动化可在宿主项目根目录用相同产品和安装范围的 Setup 发起卸载，并等待卸载工作进程的结果。
 
 ```powershell
@@ -251,15 +262,40 @@ if ($setup.ExitCode -ne 0) {
 
 需清理应用数据时改传 `--remove-data`。直接启动已安装的卸载器时，原进程交接给工作进程后就会退出。
 
-可用 `postUninstallCommand` 配置卸载成功后异步执行的命令，留空或省略时禁用。图形和静默卸载均由完成清理的工作进程启动该命令。程序启动失败会记录到卸载日志，卸载结果仍为成功。示例使用独立安装且卸载完成后仍存在的维护程序。
+## 安装后与卸载后动作
+
+在 `installer.yaml` 中分别配置 `postInstallCommand` / `postInstallMode` 和 `postUninstallCommand` / `postUninstallMode`。安装后动作适用于安装和升级。两种动作都在对应操作成功后异步启动，启动失败会写入日志，操作结果仍为成功。
+
+| 模式 | 图形确认页 | 静默执行 |
+| --- | --- | --- |
+| `disabled` | 隐藏复选框 | 跳过动作 |
+| `unchecked` | 默认不勾选，可更改 | 跳过动作 |
+| `checked` | 默认勾选，可更改 | 执行动作 |
+| `required` | 始终勾选，无法更改 | 执行动作 |
+
+命令留空或省略时禁用该动作。配置命令并省略模式时使用 `required`，兼容仅配置 `postUninstallCommand` 的旧安装包。可在 `text` 的语言区分别设置两个复选框的显示名称，留空时使用内置名称。
 
 ```yaml
+postInstallCommand: '"{installDir}\{mainExecutable}" --welcome'
+postInstallMode: checked
 postUninstallCommand: '"C:\Program Files\Example Software\Maintenance\Cleanup.exe"'
+postUninstallMode: unchecked
+text:
+  zh-CN:
+    Installer_PostInstallFriendlyName: "打开欢迎指南"
+    Installer_PostUninstallFriendlyName: "运行维护工具"
+  en:
+    Installer_PostInstallFriendlyName: "Open the welcome guide"
+    Installer_PostUninstallFriendlyName: "Run the maintenance tool"
 ```
 
-命令可使用 Windows 系统目录中的程序名，或使用可执行文件的绝对路径。可执行文件路径中的环境变量会展开。命令继承卸载工作进程的权限，从可执行文件所在目录启动。
+命令支持 Windows 系统目录中的程序名、可执行文件的绝对路径和 `{installDir}\...`。可执行文件路径中的环境变量会展开，路径和参数中的 `{installDir}` 使用实际安装目录。卸载后命令应指向清理完成后仍存在的程序。安装后动作继承发起安装的 Setup 的权限，卸载后动作继承卸载工作进程的权限。两者都从可执行文件所在目录启动。
 
-图形升级或卸载检测到占用时，会打开占用页，列出正在运行或占用文件的程序及检测到的文件路径。选择「取消」可中止操作，「重试」会重新扫描，适合手动结束程序后使用。「解除占用并继续」会对确认可结束的进程按 PID 执行 `taskkill /F`，然后重新检查。需要管理员权限时会出现 Windows UAC 提示。没有占用时会跳过该页。
+安装确认页的快捷方式、自启和安装后动作与卸载确认页的保留数据、卸载后动作，均按可用宽度排列。当前行放不下时整项换行。
+
+## 文件占用处理
+
+图形升级或卸载检测到占用时，会把程序和文件路径合并显示在一个可滚动的「占用项」列表中。选择「取消」可中止操作，「重试」会重新扫描，适合手动结束程序后使用。「解除占用并继续」会对确认可结束的进程按 PID 执行 `taskkill /F`，然后重新检查。需要管理员权限时会出现 Windows UAC 提示。没有占用时会跳过该页。
 
 静默升级和卸载按 `--in-use` 指定的策略处理占用。待替换或删除的文件发生共享冲突时，安装器通过 Windows Restart Manager 确认占用进程。
 
@@ -271,8 +307,8 @@ postUninstallCommand: '"C:\Program Files\Example Software\Maintenance\Cleanup.ex
 | --- | --- |
 | Installer 内部信息 | EricSoftInstaller 的说明、内部版本和项目主页。 |
 | App 信息 | 应用名称、产品标识、对外版本、发布者、架构和主程序。 |
-| App 安装配置 | 安装范围、目录、快捷方式、自启和系统集成设置。 |
-| App 卸载配置 | 卸载程序、默认保留数据选项、数据位置、受保护的路径和卸载后命令。 |
+| App 安装配置 | 安装范围、目录、快捷方式、自启、系统集成、安装后命令和勾选规则。 |
+| App 卸载配置 | 卸载程序、默认保留数据选项、数据位置、受保护的路径、卸载后命令和勾选规则。 |
 
 已安装的应用优先显示登记目录。尚未安装时，信息页使用包内的目录配置。省略目录配置时，目录行显示默认值，依赖实际部署目录的字段保留 `{installDir}`。
 
@@ -286,14 +322,31 @@ postUninstallCommand: '"C:\Program Files\Example Software\Maintenance\Cleanup.ex
 
 ## 交付前验证
 
+- 用 [Demo 页面预览](#demo-页面预览) 逐页检查当前配置的布局、翻译和控件状态。
 - 用默认快捷方式设置和当前用户安装范围构建，并在命令末尾加 `-VerifyRecovery`，运行原生安装生命周期和异常中断恢复测试。测试使用临时目录和隔离的当前用户注册表分支。
 - 在目标 Windows 版本和架构上，用实际载荷测试首次安装、升级、卸载、快捷方式和已安装应用登记。用自定义目录重复验证整机生命周期。整机卸载的工作进程使用受保护的临时目录。交付前用标准账户验证 UAC、共享快捷方式和 `HKLM` 登记。
 - 验证路径补全开关、解压模式、同版本安装和降级规则。启用 C++ 页面时，检查允许继续及拒绝继续两种状态。
 - 验证应用关停和可选重启，并分别传入正确、错误的 SHA-256。若对 Setup 做了签名或其他后处理，对最终 EXE 重新生成摘要并复跑部署。
-- 在专用测试目录中验证卸载时保留和删除数据的结果。
+- 在专用测试目录中验证卸载时保留和删除数据的结果，并检查两种动作在图形和静默模式中的勾选行为。
+
+### Demo 页面预览
+
+用与正式安装包相同的 YAML 构建独立预览 EXE。Demo 使用配置中的产品信息、图标、翻译、组件、数据位置、动作名称和原生自定义页面。构建时可以省略 `-PayloadPath`，生成的 Demo 只包含预览程序和资源。如果 `version` 从文件读取，仍需提供配置引用的文件。
+
+```powershell
+pwsh -NoProfile -File .\installer\build-setup.ps1 -DemoMode -Config .\installer\installer.yaml
+```
+
+打开生成的 Demo EXE 后，从左上角的浮窗选择初次安装、升级、同版本安装、降级、只解压或卸载。勾选「使用导航按钮翻页」时，用浮窗的「上一页」「下一页」遍历所选模式。取消勾选后，可用安装器本身的按钮和选项体验向导流程。切换选项或模式都会回到所选模式的首页，并恢复默认选择。拖动浮窗标题栏可以整组移动导航控件。
+
+Demo 使用模拟的安装记录、占用报告和执行结果，覆盖首页、安装包信息、EULA、目录、组件、确认、进度、占用、结果、Custom 和结束页面。进度和结果包括进行中、正在取消、成功、失败和已取消。同版本和降级确认页按真实配置显示是否允许继续。未配置 EULA 或 Custom 时，对应页会显示提示。
+
+交互模式模拟进度、占用处理和结果。关闭结果页可返回模拟流程的首页。Demo 的内置操作只更新界面状态，打开目录、打开应用和项目链接按钮均仅供预览。自定义页的「下一步」使用模拟状态，`canContinue` 和 `onContinue` 由正式 Setup 调用。宿主可用 `SETUP_DEMO` 将自定义控件的事件处理限制在本地界面。Demo 只通过构建开关选择。
 
 ## 许可证
 
-安装器模板采用 MIT 许可证。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板的许可证嵌入 Setup 和卸载器。[MIT 许可证](LICENSE)
+安装器模板采用 MIT 许可证。复制或修改模板时请保留版权声明和许可证文本。构建脚本会把模板的许可证嵌入 Setup、卸载器和 Demo。[MIT 许可证](LICENSE)
 
 使用MIT仅为了让闭源应用也能接入此安装器，请尽量不要二改此Installer，如有功能建议或需求，我们期待您的反馈和Issue。我们需要您的共建以让此项目更好。[提交 Issue](https://github.com/EricZhang233/EricSoftInstaller/issues)
+
+如果修改了安装器，欢迎将全部改动通过 Pull Request 同步到上游仓库。 [提交 Pull Request](https://github.com/EricZhang233/EricSoftInstaller/pulls)

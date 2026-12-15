@@ -137,28 +137,6 @@ static void DeleteRegistryData(const Options& options, const DataTarget& target)
     auto deleted = RegDeleteKeyExW(hive, path.c_str(), target.view, 0);
     Check(deleted == ERROR_SUCCESS || MissingData(deleted), "DeleteApplicationRegistryKey");
 }
-static std::wstring DataDisplayPath(const DataTarget& target) {
-    if (target.kind != DataKind::Registry) return target.path;
-    return std::wstring(target.hive == HKEY_CURRENT_USER ? L"HKCU\\" : L"HKLM\\") + target.path;
-}
-std::vector<std::wstring> UninstallDataPlan(const Options& options) {
-    std::vector<std::wstring> plan;
-    for (const auto& target : UninstallDataTargets(options)) {
-        std::wstring kind = target.kind == DataKind::Directory ? L"D" : target.kind == DataKind::File ? L"F" : L"R";
-        plan.push_back(kind + L"\t" + DataDisplayPath(target) + L"\t" + std::to_wstring(target.view) +
-            (target.value ? L"\t" + *target.value : L""));
-    }
-    return plan;
-}
-std::wstring UninstallDataSummary(const Options& options) {
-    std::wstring summary;
-    for (const auto& target : UninstallDataTargets(options)) {
-        if (!summary.empty()) summary += L"\r\n";
-        summary += DataDisplayPath(target);
-        if (target.value) summary += L" [" + *target.value + L"]";
-    }
-    return summary;
-}
 bool UninstallDataNeedsElevation(const Options& options) {
     bool needsElevation = false;
     for (const auto& target : UninstallDataTargets(options)) {
@@ -334,33 +312,10 @@ bool PrepareUninstallWorker(const Options& options) {
     Log(L"Uninstall handed off to temporary worker");
     return false;
 }
-void StartPostUninstallCommand() noexcept {
-    try {
-        if (!*PostUninstallExecutable) return;
-        std::wstring expanded(32767, L'\0');
-        DWORD length = ExpandEnvironmentStringsW(PostUninstallExecutable, expanded.data(), static_cast<DWORD>(expanded.size()));
-        Check(length != 0 && length <= expanded.size(), "ExpandPostUninstallExecutable");
-        expanded.resize(length - 1);
-        fs::path executable(expanded);
-        if (!executable.is_absolute()) {
-            if (executable.empty() || executable != executable.filename() || executable == L"." || executable == L"..")
-                throw std::runtime_error("INVALID_POST_UNINSTALL_EXECUTABLE");
-            if (!executable.has_extension()) executable += L".exe";
-            wchar_t system[MAX_PATH]{};
-            UINT size = GetSystemDirectoryW(system, MAX_PATH);
-            Check(size != 0 && size < MAX_PATH, "GetSystemDirectory");
-            executable = fs::path(system) / executable;
-        }
-        Run(executable.wstring(), PostUninstallArguments, false, false);
-        Log(L"Started post-uninstall command");
-    } catch (const std::exception& error) {
-        Log(L"Post-uninstall command could not start: " + Wide(error.what()));
-    }
-}
-static std::set<fs::path> UninstallRegisteredFiles(const Options& options, const fs::path& root) {
+static std::set<fs::path> UninstallRegisteredFiles(Options& options, const fs::path& root) {
     std::set<fs::path> directories;
     DirectoryLease lease(root);
-    if (RecoverTransactions(options)) return directories;
+    if (RecoverTransactions(options, &options.postAction)) return directories;
     if (fs::exists(Owned(root, L"._update_backup"))) throw std::runtime_error("INSTALL_RECOVERY_REQUIRED");
     auto record = Find(options.root, options.owner);
     if (!record) throw std::runtime_error("INSTALL_REGISTRATION_MISMATCH");
@@ -442,6 +397,6 @@ void Uninstall(const Options& requested) {
         if (fs::is_empty(root)) fs::remove(root);
     }
     Log(options.keepData ? L"Uninstall complete; data retained" : L"Uninstall complete; data removed");
-    if (options.afterUninstall) options.afterUninstall();
+    if (options.afterUninstall) options.afterUninstall(options.root, options.postAction);
 }
 }

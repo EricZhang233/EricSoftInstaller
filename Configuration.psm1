@@ -339,6 +339,7 @@ function Read-InstallerConfig([string]$Path) {
         protocols = @()
         registryValues = @()
         services = @()
+        postInstallCommand = ''
         postUninstallCommand = ''
         defaultDesktopShortcut = $false
         defaultStartMenuShortcut = $true
@@ -479,18 +480,27 @@ function Read-InstallerConfig([string]$Path) {
         $managed.Add(@('S', $service.id, $service.executable, $service.arguments, $service.start.ToLowerInvariant()))
     }
     $settings.managedPlan = ($managed | ForEach-Object { $_ -join [char]31 }) -join [char]30
-    $command = $settings.postUninstallCommand
-    if ($command -isnot [string] -or $command -match '[\x00-\x08\x0a-\x1f\x7f]' -or $command.Length -ge 32767) {
-        throw 'postUninstallCommand must be a single Windows command line.'
-    }
-    $settings.postUninstallCommand = $command.Trim()
-    $settings.postUninstallExecutable = ''
-    $settings.postUninstallArguments = ''
-    if ($settings.postUninstallCommand) {
-        $parts = [regex]::Match($settings.postUninstallCommand, '\A(?:"(?<exe>[^"]+)"|(?<exe>[^"\s]+))(?:[ \t]+(?<args>.*))?\z')
-        if (-not $parts.Success) { throw 'Quote the executable path in postUninstallCommand if it contains spaces.' }
-        $settings.postUninstallExecutable = Expand-InstallerPath $parts.Groups['exe'].Value $settings
-        $settings.postUninstallArguments = Expand-InstallerPath $parts.Groups['args'].Value $settings
+    foreach ($action in @('postInstall', 'postUninstall')) {
+        $commandKey = $action + 'Command'
+        $modeKey = $action + 'Mode'
+        $command = $settings[$commandKey]
+        if ($command -isnot [string] -or $command -match '[\x00-\x08\x0a-\x1f\x7f]' -or $command.Length -ge 32767) {
+            throw "$commandKey must be a single Windows command line."
+        }
+        $command = $command.Trim()
+        $mode = $settings[$modeKey] ?? 'required'
+        if ($mode -isnot [string] -or $mode -notin 'disabled', 'unchecked', 'checked', 'required') {
+            throw "$modeKey must be disabled, unchecked, checked, or required."
+        }
+        $settings[$modeKey] = if ($command) { $mode.ToLowerInvariant() } else { 'disabled' }
+        $settings[$commandKey] = $command
+        $settings[$action + 'Executable'] = ''
+        $settings[$action + 'Arguments'] = ''
+        if ($settings[$modeKey] -eq 'disabled') { continue }
+        $parts = [regex]::Match($command, '\A(?:"(?<exe>[^"]+)"|(?<exe>[^"\s]+))(?:[ \t]+(?<args>.*))?\z')
+        if (-not $parts.Success) { throw "Quote the executable path in $commandKey if it contains spaces." }
+        $settings[$action + 'Executable'] = Expand-InstallerPath $parts.Groups['exe'].Value $settings
+        $settings[$action + 'Arguments'] = Expand-InstallerPath $parts.Groups['args'].Value $settings
     }
     $startupMode = $settings['startupMode']
     $startupScope = $settings['startupScope'] ?? 'off'
@@ -621,7 +631,7 @@ function Add-InformationProfile($Lines, $Configuration) {
     $root = if ($Configuration.MachineInstall) { '%ProgramFiles%' } else { '%LocalAppData%' }
     $scope = if ($Configuration.MachineInstall) { 'Installer_InfoAllUsers' } else { 'Installer_InfoCurrentUser' }
     $startupScope = @{ user = 'Installer_InfoCurrentUser'; system = 'Installer_InfoAllUsers'; off = 'Installer_InfoOff' }[$s.startupScope]
-    $startupMode = @{ disabled = 'Installer_InfoOff'; unchecked = 'Installer_InfoUnchecked'; checked = 'Installer_InfoChecked'; required = 'Installer_InfoRequired' }[$s.startupMode]
+    $modeLabels = @{ disabled = 'Installer_InfoOff'; unchecked = 'Installer_InfoUnchecked'; checked = 'Installer_InfoChecked'; required = 'Installer_InfoRequired' }
     $dataRoots = @{ PROGRAMDATA = '%ProgramData%'; LOCALAPPDATA = '%LocalAppData%'; APPDATA = '%AppData%' }
     $dataPaths = @(foreach ($item in $Configuration.DataLocations) {
         $path = if ($item.Type -eq 'registry') { $item.Root + '\' + $item.Path } else { $dataRoots[$item.Root] + '\' + $item.Path }
@@ -651,7 +661,7 @@ function Add-InformationProfile($Lines, $Configuration) {
         Installer_InfoDesktop = $s.defaultDesktopShortcut
         Installer_InfoStartMenu = $s.defaultStartMenuShortcut
         Installer_InfoStartupScope = @{ Key = $startupScope }
-        Installer_InfoStartupMode = @{ Key = $startupMode }
+        Installer_InfoStartupMode = @{ Key = $modeLabels[$s.startupMode] }
         Installer_InfoStartupExecutable = $s.startupExecutable
         Installer_InfoStartupArguments = $s.startupArguments
         Installer_InfoStartupValueName = if ($s.startupScope -ne 'off') { $s.startupValueName }
@@ -659,17 +669,16 @@ function Add-InformationProfile($Lines, $Configuration) {
         Installer_InfoProtocols = $s.protocols
         Installer_InfoRegistryKeys = @($s.registryValues | ForEach-Object { $_.key + '  [' + $_.name + ']' })
         Installer_InfoServices = @($s.services | ForEach-Object { $_.id + '  [' + $_.executable + ']' })
+        Installer_InfoPostInstall = if ($s.postInstallExecutable) { $s.postInstallCommand } else { @{ Key = 'Installer_InfoOff' } }
+        Installer_InfoPostInstallMode = @{ Key = $modeLabels[$s.postInstallMode] }
     }
-    $postUninstall = if ($s.postUninstallExecutable) {
-        if ($s.postUninstallArguments) { '"' + $s.postUninstallExecutable + '" ' + $s.postUninstallArguments }
-        else { $s.postUninstallExecutable }
-    } else { @{ Key = 'Installer_InfoOff' } }
     $uninstallRows = [ordered]@{
         Installer_InfoUninstaller = $s.uninstallerName
         Installer_InfoPreserveData = $s.defaultKeepData
         Installer_InfoCleanupPaths = if ($dataPaths.Count) { ,$dataPaths } else { @{ Key = 'Installer_InfoNone' } }
         Installer_InfoProtectedPaths = $s.protectedPaths
-        Installer_InfoPostUninstall = $postUninstall
+        Installer_InfoPostUninstall = if ($s.postUninstallExecutable) { $s.postUninstallCommand } else { @{ Key = 'Installer_InfoOff' } }
+        Installer_InfoPostUninstallMode = @{ Key = $modeLabels[$s.postUninstallMode] }
     }
     $formats = @{
         Installer_InfoDefaultDirectory = 'DefaultDirectory'
@@ -742,8 +751,6 @@ function Write-NativeProfile($Configuration, [string]$Destination) {
         AppUserModelId = $settings.appUserModelId
         StartupValueName = $settings.startupValueName
         StartupExecutable = $settings.startupExecutable
-        PostUninstallExecutable = $settings.postUninstallExecutable
-        PostUninstallArguments = $settings.postUninstallArguments
         ShutdownPipeName = $settings.shutdownPipeName
         WindowClass = $settings.productId + '.ModernSetup'
         DataMutexPrefix = 'Local\' + $settings.productName + '.Data.'
@@ -785,10 +792,20 @@ function Write-NativeProfile($Configuration, [string]$Destination) {
         $value = $settings[$key].ToString().ToLowerInvariant()
         $lines.Add("inline constexpr bool $field = $value;")
     }
-    $startupMode = @{ disabled = 'Disabled'; unchecked = 'Unchecked'; checked = 'Checked'; required = 'Required' }[$settings.startupMode]
+    $modeNames = @{ disabled = 'Disabled'; unchecked = 'Unchecked'; checked = 'Checked'; required = 'Required' }
+    $startupMode = $modeNames[$settings.startupMode]
     $startupScope = @{ system = 'System'; user = 'User'; off = 'Off' }[$settings.startupScope]
     $lines.Add('enum class StartupPolicy { Disabled, Unchecked, Checked, Required };')
     $lines.Add("inline constexpr StartupPolicy StartupMode = StartupPolicy::$startupMode;")
+    $lines.Add('enum class PostActionPolicy { Disabled, Unchecked, Checked, Required };')
+    $lines.Add('struct PostActionSetting { const wchar_t* executable; const wchar_t* arguments; PostActionPolicy mode; const char* friendlyName; };')
+    foreach ($action in @('PostInstall', 'PostUninstall')) {
+        $key = $action.Substring(0, 1).ToLowerInvariant() + $action.Substring(1)
+        $executable = Quote-Cpp $settings[$key + 'Executable']
+        $arguments = Quote-Cpp $settings[$key + 'Arguments']
+        $mode = $modeNames[$settings[$key + 'Mode']]
+        $lines.Add("inline constexpr PostActionSetting ${action}{ L$executable, L$arguments, PostActionPolicy::$mode, `"Installer_${action}FriendlyName`" };")
+    }
     $lines.Add('enum class StartupRegistryScope { System, User, Off };')
     $lines.Add("inline constexpr StartupRegistryScope ConfiguredStartupScope = StartupRegistryScope::$startupScope;")
     $startupArguments = @($settings.startupArguments | ForEach-Object { 'L' + (Quote-Cpp $_) })

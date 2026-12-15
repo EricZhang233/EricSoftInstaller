@@ -2,6 +2,40 @@
 #include <shellapi.h>
 #include <iostream>
 
+#ifndef SETUP_UNINSTALL
+namespace {
+#ifdef SETUP_HOME_PAGE
+constexpr setup::InstallerHomeDraw Home = setup::DrawHomePage;
+#else
+constexpr setup::InstallerHomeDraw Home = nullptr;
+#endif
+#ifdef SETUP_EULA_PAGE
+constexpr const setup::InstallerPage* Eula = &setup::EulaPage;
+#else
+constexpr const setup::InstallerPage* Eula = nullptr;
+#endif
+#ifdef SETUP_CUSTOM_PAGE
+constexpr const setup::InstallerPage* Custom = &setup::CustomPage;
+#else
+constexpr const setup::InstallerPage* Custom = nullptr;
+#endif
+}
+#endif
+
+#ifdef SETUP_DEMO
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    int result = 1;
+    try {
+        setup::Check(SUCCEEDED(initialized), "CoInitializeEx");
+        result = setup::DemoWindow(Eula, Custom, Home);
+    } catch (const std::exception& error) {
+        MessageBoxW(nullptr, setup::Wide(error.what()).c_str(), setup::Product, MB_OK | MB_ICONERROR);
+    }
+    if (SUCCEEDED(initialized)) CoUninitialize();
+    return result;
+}
+#else
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool quiet = false;
@@ -9,7 +43,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         setup::Check(SUCCEEDED(initialized), "CoInitializeEx");
 #ifdef SETUP_UNINSTALL
         auto options = setup::Parse(false, quiet);
-        if (*setup::PostUninstallExecutable) options.afterUninstall = setup::StartPostUninstallCommand;
+        if (setup::PostUninstall.mode != setup::PostActionPolicy::Disabled) {
+            options.afterUninstall = [](const std::wstring& root, std::optional<bool> choice) {
+                if (setup::PostActionEnabled(setup::PostUninstall, choice))
+                    setup::StartPostAction(setup::PostUninstall, root, L"post-uninstall");
+            };
+        }
         if (!quiet || options.interactiveLocks)
             options.onLocks = [](const setup::LockReport& report) { return setup::ShowLockPage(report, true); };
 #else
@@ -92,6 +131,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 return;
             }
             auto root = setup::Install(selected, package, setup::Resource(102), setup::Version);
+            if (!selected.stage && !selected.repair && setup::PostActionEnabled(setup::PostInstall, selected.postAction))
+                setup::StartPostAction(setup::PostInstall, root, L"post-install");
             if (selected.restartAfterInstall) {
                 auto executable = setup::fs::path(root) / setup::MainExecutable;
                 SHELLEXECUTEINFOW start{ sizeof(start) };
@@ -104,21 +145,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             }
         };
         if (quiet) operation(options);
-        else {
-            const setup::InstallerPage* eula = nullptr;
-            const setup::InstallerPage* custom = nullptr;
-            setup::InstallerHomeDraw drawHome = nullptr;
-#ifdef SETUP_HOME_PAGE
-            drawHome = setup::DrawHomePage;
-#endif
-#ifdef SETUP_EULA_PAGE
-            eula = &setup::EulaPage;
-#endif
-#ifdef SETUP_CUSTOM_PAGE
-            custom = &setup::CustomPage;
-#endif
-            result = setup::Window(options, operation, false, eula, custom, drawHome);
-        }
+        else result = setup::Window(options, operation, false, Eula, Custom, Home);
 #endif
         CoUninitialize();
         return result;
@@ -139,3 +166,4 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return operationError ? static_cast<int>(operationError->code) : 1;
     }
 }
+#endif

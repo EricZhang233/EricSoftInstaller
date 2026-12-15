@@ -1,92 +1,230 @@
-# EricSoftInstaller 安装配置
-# 先填写产品必填项，其余字段按需配置。
-# YAML 使用两个空格缩进。布尔值写 true 或 false，空列表写 []。
-# Windows 路径建议用单引号保留反斜杠，多行文本可用 |-。
-# 路径支持 {publisher}、{productName}（或 {product}）、{productId}、{version} 和 {architecture}。
-# 也可引用 {mainExecutable}、{uninstallerName}、{installDirectoryName}、{shortcutName} 和 {appUserModelId}。
-# 用作占位符的属性必须是有效的 Windows 文件名或目录名，字段之间可以引用但不能形成循环。
+# EricSoftInstaller 安装配置 / Installer configuration
+# 建议保留所有注释，直接在现有键的冒号后填写或替换值。先填写产品必填项，再按需配置其余字段。
+# Keep the comments and fill in or replace values after the existing keys. Start with the required product fields.
+# 列表或映射需要填写内容时，将 [] 或 {} 替换为下方缩进的条目。请把示例值写到已有键下，避免重复定义键。
+# To fill a list or mapping, replace [] or {} with indented entries. Copy example values into existing keys to avoid duplicate keys.
+# YAML 使用两个空格缩进。布尔值写 true 或 false。Windows 路径建议用单引号，多行文本可用 |-。
+# Use two-space indentation and true or false for booleans. Single-quote Windows paths. Use |- for multiline text.
+# Setup 和 Demo 共用本文件。构建时传入 -DemoMode 可生成独立预览程序。
+# Setup and Demo share this file. Pass -DemoMode at build time for the standalone UI preview.
+# 路径支持 {publisher}、{productName}（或 {product}）、{productId}、{version}、{architecture}，
+# 以及 {mainExecutable}、{uninstallerName}、{installDirectoryName}、{shortcutName}、{appUserModelId}。
+# Paths support {publisher}, {productName} (or {product}), {productId}, {version}, {architecture},
+# and {mainExecutable}, {uninstallerName}, {installDirectoryName}, {shortcutName}, {appUserModelId}.
+# 占位符的值须是有效的单段 Windows 路径名，字段可相互引用，但不能形成循环。
+# Placeholder values must be valid single Windows path segments. Field references must be acyclic.
 
-# ── 产品必填项 ────────────────────────────────────────────────
-productName: '' # 安装界面和 Windows 已安装应用列表中的名称。须符合 Windows 文件名规则，默认也用于快捷方式名称。
-productId: '' # 产品的稳定标识，用于安装登记和升级识别。建议使用不含空格、最多 128 字符的 Vendor.App，同一产品跨版本沿用。
-mainExecutable: '' # 载荷根部的 .exe 文件名，不含目录。用于快捷方式、关停和重启，同一产品跨版本沿用。
+# ── 产品必填项 / Required product fields ──────────────────────
+# 安装界面和已安装应用列表中的名称，也是快捷方式名称的默认值。须符合 Windows 文件名规则。
+# Name shown in Setup and Installed apps. It also supplies the default shortcut name and must be a valid Windows filename.
+productName: ''
+# 稳定的产品标识。建议用不含空格、最多 128 字符的 Vendor.App，同一产品跨版本沿用。
+# Stable product ID. Use a Vendor.App identifier of up to 128 characters without spaces and keep it across versions.
+productId: ''
+# 载荷根部的主程序 EXE 文件名。用于快捷方式、关停和重启，同一产品跨版本沿用。
+# Main EXE filename at the payload root. Setup uses it for shortcuts, shutdown and relaunch. Keep it across versions.
+mainExecutable: ''
 
-# ── 产品信息 ──────────────────────────────────────────────────
-version: '' # 安装包和卸载器对外显示的应用版本。接受 '1.2.3'、'1.2.3.4'，也可从文件读取。
+# ── 产品信息 / Product information ──────────────────────────
+# 对外显示的版本。接受 '1.2.3'、'1.2.3.4'，也可从文件读取。留空时省略版本。
+# Display version. Use '1.2.3', '1.2.3.4', or read a version from a file. An empty value omits the version.
 # version: { file: '../src/Version.cpp', field: Version }
 # version: { file: '../dist/app/{mainExecutable}' }
-publisher: '' # 发布者显示名称。留空或无效时隐藏。
+version: ''
+# 发布者显示名称。留空或无效时隐藏。
+# Publisher display name. An empty or invalid value is hidden.
+publisher: ''
 
-# ── 载荷与运行要求 ────────────────────────────────────────────
-architecture: x64 # Setup 和卸载器的目标架构，接受 x64、x86 或 arm64，默认 x64。应用载荷应适用于该架构。
-minimumWindowsBuild: 0 # 最低 Windows build。为 0 时沿用模板的 Windows 兼容范围。
-prerequisites: [] # 前置依赖。每项包含 name、registryKey，可选 registryValue、package、arguments、sha256。
-components: [] # 可选组件。每项包含 id、directory、label 和 default。
-requiredPayloadFiles: [] # 额外的必需文件列表，路径相对于载荷根目录。缺少任一有效条目会使构建失败。
-excludedPayloadPatterns: ['*.pdb', '*.log', '*.bak'] # PowerShell 通配符列表，匹配载荷路径或路径分段。匹配项会使构建失败，[] 可关闭此项检查。
-protectedPaths: [] # 安装根部需要保留的文件或目录名列表。载荷不得含有这些名称，也不得使用安装器保留名称。
+# ── 载荷与运行要求 / Payload and requirements ───────────────
+# Setup、卸载器和 Demo 的目标架构。支持 x64、x86 和 arm64，载荷须适用于所选架构。
+# Target architecture for Setup, the uninstaller and Demo. Use x64, x86 or arm64 with a compatible payload.
+architecture: x64
+# 最低 Windows build。0 表示沿用模板的 Windows 兼容范围。
+# Minimum Windows build. Use 0 for the template's baseline compatibility.
+minimumWindowsBuild: 0
+# 前置依赖列表。每项需要 name 和 registryKey，可选 registryValue、package、arguments、sha256。
+# Prerequisites. Each entry needs name and registryKey, with optional registryValue, package, arguments and sha256.
+prerequisites: []
+# 可选组件列表。每项需要 id 和载荷顶层 directory，可选 label 和 default。
+# Optional components. Each entry needs id and a top-level payload directory, with optional label and default.
+components: []
+# 额外必需文件的载荷相对路径。缺少有效条目所指的文件会使构建失败。
+# Additional required files relative to the payload root. A missing required file stops the build.
+requiredPayloadFiles: []
+# 匹配载荷路径或路径分段的 PowerShell 通配符。命中即停止构建，[] 关闭检查。
+# PowerShell wildcards matched against payload paths or path segments. A match stops the build. Use [] to disable this check.
+excludedPayloadPatterns: ['*.pdb', '*.log', '*.bak']
+# 需要保留的安装根部文件或目录名。载荷不得使用这些名称或安装器的保留名称。
+# Top-level installed files or directories to preserve. Payload entries must avoid these and other installer-reserved names.
+protectedPaths: []
 
-# ── 安装位置 ──────────────────────────────────────────────────
-# {AppData} 映射到 %LocalAppData%，{UserPrograms} 映射到 %LocalAppData%\Programs。
-# {ProgramFiles} 映射到对应架构的 Program Files。
-# 可在模式后接完整子路径，例如 '{UserPrograms}\{publisher}\{productName}'。仅填模式时使用该范围的默认应用目录。
-defaultInstallSubdirectory: '{AppData}' # 默认按当前用户安装。整机范围需要管理员权限。
-installDirectoryName: '' # 用于默认安装路径和路径补全的目录名，默认取 productId。只填一个目录名。
-# 完整默认路径和末级名称已匹配的路径直接使用。
-appendInstallDirectoryName: true # 为手选或传入的安装、解压路径补上 installDirectoryName，默认开启。设为 false 时使用指定路径。
-tempSubdirectory: '' # 系统临时目录下的相对路径，用于日志及临时卸载工作进程，默认为 EricSoftInstaller/<产品 ID>。
+# ── 安装位置 / Installation location ────────────────────────
+# 仅填 {AppData} 或 {UserPrograms} 时，默认路径是 %LocalAppData%\Programs\<应用目录名>。
+# Use {AppData} or {UserPrograms} alone for %LocalAppData%\Programs\<app directory name>.
+# 带子路径时，{AppData} 从 %LocalAppData% 开始，{UserPrograms} 从 %LocalAppData%\Programs 开始。
+# With a subpath, {AppData} starts at %LocalAppData% and {UserPrograms} at %LocalAppData%\Programs.
+# {ProgramFiles} 使用对应架构的 Program Files。整机安装需要管理员权限。
+# {ProgramFiles} selects the target architecture's Program Files. Machine-wide installs require administrator rights.
+# defaultInstallSubdirectory: '{UserPrograms}\{publisher}\{productName}'
+defaultInstallSubdirectory: '{AppData}'
+# 默认和自动补全的应用目录名。仅填单段名称，留空时使用 productId。
+# App directory name for defaults and path completion. Use one path segment. An empty value uses productId.
+installDirectoryName: ''
+# 为手选或传入的安装、解压路径补上应用目录名。完整默认路径或末级名称已匹配时直接使用。
+# Append the app directory name to selected install or extraction paths. Exact default paths and matching final segments are used as-is.
+appendInstallDirectoryName: true
+# 日志和临时卸载工作进程在系统临时目录下的相对路径。留空时使用 EricSoftInstaller/<产品 ID>。
+# Relative path under the system temp folder for logs and temporary uninstall workers. An empty value uses EricSoftInstaller/<product ID>.
+tempSubdirectory: ''
 
-# ── 安装、升级与关停 ──────────────────────────────────────────
-allowExtract: true # 是否提供图形和 --extract 的只解压模式，默认开启。
-allowSameVersion: true # 是否允许同版本覆盖安装，默认允许。1.2.3 与 1.2.3.0 视为同版本。
-allowDowngrade: false # 是否允许较低版本覆盖已登记的较高版本，默认禁止。
-companionExecutables: [] # 安装或卸载时要等待退出的辅助程序。填写载荷根部的 .exe 文件名列表，打包时检查这些文件是否存在。
-shutdownPipeName: '' # 可选的主程序关停管道名。只填名称，不带 \\.\pipe\ 前缀。留空时使用窗口关闭消息请求主程序退出。
-shutdownPipeCommand: 'EXIT' # 发往关停管道的 UTF-8 字符串。默认 EXIT，发送时不附带换行。
-trustedPublisherSha256: [] # 允许提权的 Authenticode 签名证书 SHA-256 指纹。构建使用的签名证书会自动加入。
+# ── 安装、升级与关停 / Install, upgrade and shutdown ────────
+# 是否提供图形和 --extract 的只解压模式。
+# Enable extract-only mode in the UI and with --extract.
+allowExtract: true
+# 是否允许覆盖安装相同版本。1.2.3 与 1.2.3.0 视为同版本。
+# Allow reinstalling the same version. Versions 1.2.3 and 1.2.3.0 are equivalent.
+allowSameVersion: true
+# 是否允许较低版本覆盖已登记的较高版本。
+# Allow a lower version to replace an already registered newer version.
+allowDowngrade: false
+# 安装或升级成功后异步执行的单条命令。留空禁用。
+# Single command launched asynchronously after successful install or upgrade. An empty value disables it.
+# postInstallCommand: '"{installDir}\{mainExecutable}" --welcome'
+postInstallCommand: ''
+# disabled 禁用，unchecked 默认不勾选，checked 默认勾选，required 强制勾选。
+# disabled hides and disables the action, unchecked and checked set defaults, and required locks it on.
+# 静默调用使用该默认值。配置命令并省略模式时，使用 required。
+# Silent runs use this default. A configured command with an omitted mode uses required.
+postInstallMode: required
+# 安装或卸载时需要等待退出的辅助程序。填写载荷根部的 EXE 文件名列表。
+# Companion EXE filenames at the payload root. Setup waits for them to exit during installation or removal.
+companionExecutables: []
+# 主程序的可选关停管道名。仅填名称，省略 \\.\pipe\ 前缀。留空时使用窗口关闭消息。
+# Optional main application shutdown pipe name. Omit the \\.\pipe\ prefix. An empty value uses the window close message.
+shutdownPipeName: ''
+# 发往关停管道的 UTF-8 字符串，发送时不附带换行。
+# UTF-8 command sent to the shutdown pipe without a trailing newline.
+shutdownPipeCommand: 'EXIT'
+# 可用于提权的 Authenticode 签名证书 SHA-256 指纹。构建签名使用的证书会自动加入。
+# SHA-256 fingerprints of Authenticode certificates trusted for elevation. The build's signing certificate is added automatically.
+trustedPublisherSha256: []
 
-# ── 快捷方式 ──────────────────────────────────────────────────
-shortcutName: '' # 桌面和开始菜单快捷方式的名称，不带 .lnk，默认取 productName。
-appUserModelId: '' # 写入快捷方式的 Windows Shell 应用标识，不含空白且最多 128 字符，默认取 productId。
-defaultDesktopShortcut: false # 首次安装的桌面快捷方式默认值。静默安装可用 --desktop 或 --no-desktop 覆盖。
-defaultStartMenuShortcut: true # 首次安装的开始菜单快捷方式初始值。图形界面可切换，静默安装可用 --start-menu 或 --no-start-menu 覆盖。升级沿用已登记的选择。
+# ── 快捷方式 / Shortcuts ─────────────────────────────────────
+# 桌面和开始菜单快捷方式名称。省略 .lnk 后缀，留空时使用 productName。
+# Desktop and Start menu shortcut name without .lnk. An empty value uses productName.
+shortcutName: ''
+# 快捷方式的 Windows Shell 应用标识。不含空白且最多 128 字符，留空时使用 productId。
+# Windows Shell app ID for shortcuts. Use up to 128 characters without whitespace. An empty value uses productId.
+appUserModelId: ''
+# 首次安装的桌面快捷方式默认值。静默安装可用 --desktop 或 --no-desktop 覆盖。
+# Default desktop shortcut setting for new installs. Override it in silent mode with --desktop or --no-desktop.
+defaultDesktopShortcut: false
+# 首次安装的开始菜单快捷方式默认值。静默安装可用 --start-menu 或 --no-start-menu 覆盖，升级沿用已登记的选择。
+# Default Start menu shortcut setting for new installs. Override it with --start-menu or --no-start-menu. Upgrades retain the registered choice.
+defaultStartMenuShortcut: true
 
-# ── 登录自启 ──────────────────────────────────────────────────
-startupScope: off # off 关闭自启并隐藏选项，user 用于当前用户，system 用于所有用户。
-# startupMode: unchecked # 可选，仅用于 user 或 system。unchecked 默认不勾选，checked 默认勾选，required 强制勾选。
-startupExecutable: '' # 可填相对于部署目录的 EXE 路径、{installDir}\... 或绝对路径。留空或目标无效时隐藏选项。
-startupArguments: [] # 每项是一个独立的命令行参数。{installDir} 会替换为实际部署目录。
-startupValueName: '' # 登录自启在 Windows Run 注册表项中的值名，留空时使用 productId。
+# ── 登录自启 / Start at sign-in ──────────────────────────────
+# off 关闭并隐藏自启，user 适用于当前用户，system 适用于所有用户。
+# off disables and hides the option, user applies to the current user, and system applies to all users.
+startupScope: off
+# 适用于 user 和 system。unchecked 默认不勾选，checked 默认勾选，required 强制勾选。
+# For user and system. unchecked starts off, checked starts on, and required locks it on.
+startupMode: unchecked
+# 支持部署目录内的 EXE 相对路径、{installDir}\... 或绝对路径。留空或目标无效时隐藏自启选项。
+# Use an EXE path relative to the install directory, {installDir}\..., or an absolute path. An empty or invalid target hides the option.
+startupExecutable: ''
+# 每项为一个命令行参数。{installDir} 会替换为实际部署目录。
+# Each entry is one command-line argument. {installDir} expands to the deployed directory.
+startupArguments: []
+# Windows Run 注册表项里的值名。留空时使用 productId。
+# Value name under the Windows Run key. An empty value uses productId.
+startupValueName: ''
 
-# ── Windows 集成 ──────────────────────────────────────────────
-fileAssociations: [] # 为已登记的扩展名添加「打开方式」候选。
-protocols: [] # 注册由应用处理的 URI scheme。
-registryValues: [] # 产品命名空间下的字符串值。每项包含相对 key、name 和 value。
-services: [] # 整机安装的 Windows 服务。每项包含 id、executable，可选 arguments、start。
+# ── Windows 集成 / Windows integration ──────────────────────
+# 将主程序添加到指定扩展名的「打开方式」列表。
+# Add the main program to the Open with list for the specified extensions.
+fileAssociations: []
+# 注册由主程序处理的 URI scheme。
+# Register URI schemes handled by the main program.
+protocols: []
+# 产品命名空间下的字符串值。每项包含相对 key、name 和 value。
+# String values under the product's registry namespace. Each entry has a relative key, name and value.
+registryValues: []
+# 整机安装的服务。每项需要 id 和 executable，可选 arguments 和 start。
+# Services for machine-wide installs. Each entry needs id and executable, with optional arguments and start.
+services: []
 
-# ── 卸载与应用数据 ────────────────────────────────────────────
-uninstallerName: Uninstall.exe # 安装目录中的 .exe 文件名，须与主程序名称不同，默认 Uninstall.exe。
-defaultKeepData: true # 图形卸载和 Windows 登记的静默卸载命令默认保留应用数据。直接静默调用时须传 --keep-data 或 --remove-data。
-dataLocations: [] # 列出卸载时可清理的 directory、file 或 registry 条目。留空列表表示无需清理应用数据。
-postUninstallCommand: '' # 卸载完成后异步执行的命令。使用系统 EXE 文件名或外部程序的绝对路径，留空禁用。
+# ── 卸载与应用数据 / Uninstall and application data ──────────
+# 安装目录中的卸载器 EXE 文件名，须与主程序名称不同。
+# Uninstaller EXE filename in the install directory. It must differ from the main program.
+uninstallerName: Uninstall.exe
+# 图形卸载和 Windows 登记的静默卸载命令默认保留数据。直接静默调用须传 --keep-data 或 --remove-data。
+# Default data-retention choice for the UI and Windows-registered silent command. Direct silent calls require --keep-data or --remove-data.
+defaultKeepData: true
+# 可在卸载时清理的数据目录、文件或注册表位置。结果页始终列出程序目录和应用数据位置。
+# Data directories, files or registry entries that the uninstaller may remove. The result always lists program and application data locations.
+# dataLocations:
+#   - { type: directory, path: '%LocalAppData%\{productId}\data' }
+#   - { type: file, path: '%LocalAppData%\{productId}\cache.bin' }
+#   - { type: registry, path: 'HKCU\Software\{productId}\Preferences', value: RetrySeconds }
+dataLocations: []
+# 卸载成功后异步执行的单条命令。目标须在清理后仍然存在，留空禁用。
+# Single command launched asynchronously after a successful uninstall. The target must survive cleanup. An empty value disables it.
+postUninstallCommand: ''
+# 模式和值与 postInstallMode 相同，但独立设置。
+# Same modes and defaults as postInstallMode. Configure this independently.
+postUninstallMode: required
 
-# ── 图标与可选页面 ────────────────────────────────────────────
+# ── 图标与可选页面 / Icons and optional pages ───────────────
 # 图标和页面源码路径以本配置所在目录为基准。
-icon: '' # Setup 和卸载器的 ICO 文件路径，例如 'assets/app.ico'。留空、缺失或无效时使用默认图标。
-showHomeIcon: true # 是否在 Setup 首页标题右侧绘制配置的 ICO，默认开启。
-# 页面直接编译进 Setup。包含 InstallerPage.h，定义对应的入口。
-homeFile: '' # 定义 setup::DrawHomePage 的 .cpp。只绘制首页标题和版本下方，留空时显示默认首页文案。
-# EULA 和 Custom 提供 draw、canContinue，以及可选的 onContinue 和 title。
-eulaFile: '' # 定义 setup::EulaPage 的 .cpp。图形安装、升级或解压的第二页。留空跳过。
-customFile: '' # 定义 setup::CustomPage 的 .cpp。从成功结果页点击「下一步」进入。留空跳过。
-showCustomAfterExtract: false # 是否在图形解压成功后提供 Custom 页。默认关闭，开启时须同时配置 customFile。
+# Resolve icon and page source paths relative to this file.
+# Setup、卸载器和 Demo 共用的 ICO。未提供有效文件时，优先嵌入 Windows Installer（msiexec.exe）的图标组。
+# ICO shared by Setup, the uninstaller and Demo. Without a valid ICO, the build prefers the Windows Installer (msiexec.exe) icon group.
+icon: ''
+# 是否在 Setup 首页标题右侧显示图标。
+# Show the icon next to the heading on the Setup welcome page.
+showHomeIcon: true
+# 页面源码包含 InstallerPage.h。Demo 调用绘制和标题回调，模拟「下一步」的启用状态。
+# Page sources include InstallerPage.h. Demo calls the drawing and title callbacks and simulates the Next button state.
+# 可在 C++ 中用 SETUP_DEMO 做预览专用处理。
+# Use SETUP_DEMO in C++ for preview-only code.
+# 定义 setup::DrawHomePage 的 .cpp 文件。只负责首页正文，留空显示内置文案。
+# .cpp file defining setup::DrawHomePage. It supplies the welcome page body. Leave empty for built-in text.
+homeFile: ''
+# EULA 和 Custom 需要 draw、canContinue，可选 onContinue 和 title。
+# EULA and Custom require draw and canContinue, with optional onContinue and title.
+# 没有标题时使用预置文案，可在 text 中覆盖 Installer_EulaTitle 和 Installer_CustomTitle。
+# Missing titles use the preset text. Override Installer_EulaTitle and Installer_CustomTitle under text.
+# 定义 setup::EulaPage 的 .cpp 文件。图形安装、升级或解压的第二页，留空跳过。
+# .cpp file defining setup::EulaPage, shown second in graphical install, upgrade or extraction. Leave empty to skip.
+eulaFile: ''
+# 定义 setup::CustomPage 的 .cpp 文件。在成功结果页点击「下一步」后显示，留空跳过。
+# .cpp file defining setup::CustomPage, shown after clicking Next on a successful result. Leave empty to skip.
+customFile: ''
+# 是否在图形解压成功后也提供 Custom 页。启用时须同时配置 customFile。
+# Offer the Custom page after successful graphical extraction. Requires customFile.
+showCustomAfterExtract: false
 
-# ── 宿主界面文案 ──────────────────────────────────────────────
-# 按语言覆盖需要定制的文案。省略的项目使用 text.yaml 中的默认文案。
-# 可使用 {product} 和 {publisher}。显式留空可隐藏所配置的文案。
+# ── 宿主界面文案 / Product-specific interface text ──────────
+# 按语言覆盖 text.yaml 中的文案，支持 {product} 和 {publisher}。
+# Override the text.yaml strings by language. Values support {product} and {publisher}.
+# 可隐藏的字段可显式留空。动作名称和预置页标题留空时使用内置文案。
+# An explicitly empty value hides fields that support it. Empty action names and preset page titles use built-in text.
 # text:
 #   zh-CN:
 #     Installer_WelcomeBody: "欢迎安装 {product}。"
+#     Installer_EulaTitle: "最终用户许可协议"
+#     Installer_CustomTitle: "自定义页面"
+#     Installer_PostInstallFriendlyName: "执行安装后动作"
+#     Installer_PostUninstallFriendlyName: "执行卸载后动作"
+#     Installer_ProgramDirectory: "程序目录"
+#     Installer_DataDirectory: "应用数据位置"
 #   en:
 #     Installer_WelcomeBody: "Welcome to {product} Setup."
+#     Installer_EulaTitle: "End User License Agreement"
+#     Installer_CustomTitle: "Custom Page"
+#     Installer_PostInstallFriendlyName: "Run the post-install action"
+#     Installer_PostUninstallFriendlyName: "Run the post-uninstall action"
+#     Installer_ProgramDirectory: "Program directory"
+#     Installer_DataDirectory: "Application data locations"
 text: {}

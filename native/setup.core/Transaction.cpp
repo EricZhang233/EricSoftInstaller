@@ -265,7 +265,8 @@ void VerifyDataPlan(const fs::path& transaction, const Options& options) {
     if (!fs::exists(plan) || ReadLines(plan) != UninstallDataPlan(options))
         throw std::runtime_error("UNINSTALL_DATA_CONFIGURATION_CHANGED");
 }
-bool Resolve(const fs::path& root, const fs::path& transaction, const Options& options, bool locatedByRegistration) {
+bool Resolve(const fs::path& root, const fs::path& transaction, const Options& options, bool locatedByRegistration,
+    std::optional<bool>* postAction) {
     if (!fs::exists(transaction)) return false;
     bool uninstalled = false;
     if (fs::exists(Owned(transaction, L"prepared"))) {
@@ -285,6 +286,10 @@ bool Resolve(const fs::path& root, const fs::path& transaction, const Options& o
             if (current) RemoveRegistration(current);
             if (state.removeData) CompleteUninstallData(options);
             RemoveFile(Owned(root, UninstallerName));
+            if (postAction) {
+                if (fs::exists(Owned(transaction, L"post-action-selected"))) *postAction = true;
+                else if (fs::exists(Owned(transaction, L"post-action-skipped"))) *postAction = false;
+            }
             uninstalled = true;
             Log(L"Finished cleanup of a committed uninstall");
         }
@@ -356,26 +361,27 @@ bool RecoverPendingTransaction(const Options& options) {
         return !ReadRegistration(options.owner);
     }
     bool uninstalled = false;
+    auto postAction = options.postAction;
     {
         ProductLease owner(options.owner);
         if (fs::is_directory(options.root)) {
             DirectoryLease directory(options.root);
             CloseApplicationForRecovery(options);
-            uninstalled = RecoverTransactions(options);
+            uninstalled = RecoverTransactions(options, &postAction);
         } else if (SamePath(options.root, PendingRoot(options.owner))) {
             SetPendingRoot(options.owner, L"");
         }
         if (uninstalled && fs::is_directory(options.root) && fs::is_empty(options.root)) fs::remove(options.root);
     }
-    if (uninstalled && options.afterUninstall) options.afterUninstall();
+    if (uninstalled && options.afterUninstall) options.afterUninstall(options.root, postAction);
     return uninstalled;
 }
-bool RecoverTransactions(const Options& options) {
+bool RecoverTransactions(const Options& options, std::optional<bool>* postAction) {
     auto root = fs::path(options.root);
     auto pending = PendingRoot(options.owner);
     if (!pending.empty() && !SamePath(root, pending)) throw std::runtime_error("SETUP_RECOVERY_DIRECTORY_MISMATCH");
     RemoveSetupTree(root, Owned(root, CleanupDirectory));
-    bool uninstalled = Resolve(root, Owned(root, TransactionDirectory), options, !pending.empty());
+    bool uninstalled = Resolve(root, Owned(root, TransactionDirectory), options, !pending.empty(), postAction);
     RecoverLegacyInstall(root, Owned(root, InstallBackup), options);
     uninstalled = RecoverLegacyUninstall(root, Owned(root, UninstallBackup), options) || uninstalled;
     RemoveSetupTree(root, Owned(root, L"._install_staging"));
@@ -413,6 +419,8 @@ void ApplyTransaction(const Options& options, const Record& before, const Record
         }
         WriteLines(transaction / L"links", links);
         if (uninstall && !options.keepData) WriteLines(transaction / L"data.list", UninstallDataPlan(options));
+        if (uninstall && options.postAction.has_value())
+            Mark(transaction, *options.postAction ? L"post-action-selected" : L"post-action-skipped");
         Mark(transaction, L"prepared");
         apply();
         Mark(transaction, L"committed");

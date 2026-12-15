@@ -92,6 +92,7 @@ static void CrashFixture(const fs::path& package, const std::wstring& id, const 
     Require(RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_ALL_ACCESS, &sandbox.value) == ERROR_SUCCESS, "crash fixture registry missing");
     RegistrySandbox registry(sandbox.value);
     auto options = FixtureOptions(fixture);
+    if (checkpoint == L"uninstall-committed") options.postAction = false;
     options.checkpoint = [&](const std::string& current) {
         if (current == Utf8(checkpoint)) Require(TerminateProcess(GetCurrentProcess(), 77) != 0, "cannot interrupt fixture");
     };
@@ -245,9 +246,11 @@ static void Exercise(const fs::path& package, const fs::path& fixtures) {
         "setup retry did not recover the interrupted uninstall");
     CrashAt(package, fixtures, L"uninstall-committed");
     int completedUninstalls = 0;
-    options.afterUninstall = [&] {
+    options.postAction = true;
+    options.afterUninstall = [&](const std::wstring& directory, std::optional<bool> postAction) {
         Require(PendingRoot(options.owner).empty() && !ReadRegistration(options.owner) &&
             !fs::exists(app) && !fs::exists(dataFile), "recovered uninstall notified before cleanup");
+        Require(directory == root.wstring() && postAction == false, "recovered uninstall lost the original post-action choice");
         ++completedUninstalls;
     };
     Require(RecoverPendingTransaction(options) && PendingRoot(options.owner).empty(),
@@ -503,7 +506,7 @@ static void ExerciseLockChoices(const fs::path& package, const fs::path& fixture
     FileHolder appData(Self(), data);
     FileHolder appFile(Self(), app);
     int completedUninstalls = 0;
-    options.afterUninstall = [&] {
+    options.afterUninstall = [&](const std::wstring&, std::optional<bool>) {
         Require(!ReadRegistration(options.owner) && !fs::exists(app) && !fs::exists(data),
             "uninstall notified before cleanup");
         ++completedUninstalls;

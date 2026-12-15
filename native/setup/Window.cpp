@@ -1,5 +1,6 @@
 #include "../setup.core/Installation.h"
 #include "State.h"
+#include <algorithm>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <gdiplus.h>
@@ -12,13 +13,29 @@
 #include <utility>
 
 namespace setup {
-enum ControlId { Action = 1, Cancel = 2, Back = 3, Extract = 4, BrowseDirectory = 5, OpenDirectory = 6, OpenApplication = 7, Directory = 8, Desktop = 9, Status = 10, KeepData = 11, StartMenu = 12, Startup = 13, RetryLocks = 14, TerminateLocks = 15, Information = 16, InformationSummary = 17, ProjectGitHub = 18 };
+enum ControlId { Action = 1, Cancel = 2, Back = 3, Extract = 4, BrowseDirectory = 5, OpenDirectory = 6, OpenApplication = 7, Directory = 8, Desktop = 9, Status = 10, KeepData = 11, StartMenu = 12, Startup = 13, RetryLocks = 14, TerminateLocks = 15, Information = 16, InformationSummary = 17, ProjectGitHub = 18, PostAction = 19, LockedItems = 20 };
 enum class Page { Welcome, Directory, Confirm, Final, Eula, Custom, Result, Locks, Components, Information };
+#ifdef SETUP_DEMO
+enum class DemoMode { Install, Upgrade, SameVersion, Downgrade, Extract, Uninstall };
+enum class DemoVariation { Default, Alternate, AllSelected, NoneSelected, NoPrograms, NoFiles, NoLocks, KeepData, RemoveData, Unavailable };
+struct DemoScene {
+    Page page;
+    const char* label;
+    OperationPhase phase = OperationPhase::Ready;
+    DemoVariation variation = DemoVariation::Default;
+};
+enum DemoControlId { DemoModeChoice = 101, DemoPrevious, DemoNext, DemoPosition, DemoNavigationToggle };
+constexpr auto DemoModeLabels = std::array{
+    "Installer_DemoInstall", "Installer_DemoUpgrade", "Installer_DemoSameVersion", "Installer_DemoDowngrade",
+    "Installer_DemoExtract", "Installer_DemoUninstall"
+};
+#else
 constexpr UINT RefreshInstallerNavigation = WM_APP + 2;
 constexpr UINT RequestLockPage = WM_APP + 3;
-constexpr auto ProjectUrl = L"https://github.com/EricZhang233/EricSoftInstaller";
 struct LockRequest { const LockReport& report; std::promise<LockDecision> decision; };
 struct Result { bool failed = false, cancelled = false; std::wstring reason; };
+#endif
+constexpr auto ProjectUrl = L"https://github.com/EricZhang233/EricSoftInstaller";
 struct Palette {
     COLORREF background = RGB(243, 243, 243), text = RGB(32, 32, 32), muted = RGB(96, 96, 96);
     COLORREF surface = RGB(255, 255, 255), border = RGB(210, 210, 210), accent = RGB(0, 95, 184);
@@ -32,12 +49,24 @@ struct View {
     InstallerHomeDraw drawHome = nullptr;
     const InstallerPage* eula = nullptr;
     const InstallerPage* custom = nullptr;
+#ifdef SETUP_DEMO
+    DemoMode demoMode = DemoMode::Install;
+    bool demoNavigation = true, demoPendingLocks = false;
+    Options demoDefaults;
+    UINT_PTR demoTimer = 0, demoTimerSequence = 0;
+    std::vector<DemoScene> demoScenes;
+    size_t demoIndex = 0;
+    LockReport demoLocks;
+    HWND demoControls = nullptr;
+    HFONT demoFont = nullptr;
+#else
     std::function<void(const Options&)> execute;
+    LockRequest* lockRequest = nullptr;
+    LockDecision lockDecision = LockDecision::Cancel;
+#endif
     OperationState operation;
     std::wstring failureReason;
     const LockReport* locks = nullptr;
-    LockRequest* lockRequest = nullptr;
-    LockDecision lockDecision = LockDecision::Cancel;
     Palette colors;
     bool uninstall = false, cancelAccepted = false, animations = true;
     static constexpr int height = 300;
@@ -161,8 +190,11 @@ static InstallerPageContext PageContext(const View& view) {
     return {view.pageContent, GetDlgItem(view.host, Action), view.font, view.dpi, view.options.root.c_str()};
 }
 void InstallerPageContext::RefreshNavigation() const {
+#ifndef SETUP_DEMO
     PostMessageW(GetParent(content), RefreshInstallerNavigation, reinterpret_cast<WPARAM>(content), 0);
+#endif
 }
+#ifndef SETUP_DEMO
 static LRESULT CALLBACK PageContentProcedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
     auto parent = GetParent(window);
     auto result = DefSubclassProc(window, message, wParam, lParam);
@@ -182,26 +214,55 @@ static void UpdatePageNavigation(View& view, const InstallerPage& page) {
         throw;
     }
 }
+#endif
 static HWND CreatePageContent(View& view) {
-    auto content = CreateWindowExW(WS_EX_CONTROLPARENT, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+    DWORD style = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN;
+#ifdef SETUP_DEMO
+    if (view.demoNavigation) style |= WS_DISABLED;
+#endif
+    auto content = CreateWindowExW(WS_EX_CONTROLPARENT, L"STATIC", L"", style,
         Scale(view, 20), Scale(view, 80), Scale(view, 520), Scale(view, 154), view.host, nullptr, GetModuleHandleW(nullptr), nullptr);
     Check(content != nullptr, "CreateInstallerPage");
     view.controls.push_back(content);
     return content;
 }
-static void DrawPageContent(View& view, const InstallerPage& page) {
+static void DrawPageContent(View& view, const InstallerPage* page) {
+#ifdef SETUP_DEMO
+    EnableWindow(GetDlgItem(view.host, Action), !view.demoNavigation || view.demoScenes[view.demoIndex].variation != DemoVariation::Unavailable);
+    if (!page) {
+        auto key = view.page == Page::Eula ? "Installer_DemoMissingEula" : "Installer_DemoMissingCustom";
+        Control(view, L"STATIC", BuiltInText(key), 0, 20, 86, 520, 40);
+        return;
+    }
+    view.pageContent = CreatePageContent(view);
+    if (page->draw) page->draw(PageContext(view));
+#else
     EnableWindow(GetDlgItem(view.host, Action), FALSE);
-    Check(page.draw && page.canContinue, "MissingInstallerPageCallback");
+    Check(page && page->draw && page->canContinue, "MissingInstallerPageCallback");
     view.pageContent = CreatePageContent(view);
     Check(SetWindowSubclass(view.pageContent, PageContentProcedure, 1, 0) != FALSE, "TrackInstallerPageControls");
-    page.draw(PageContext(view));
-    UpdatePageNavigation(view, page);
+    page->draw(PageContext(view));
+    UpdatePageNavigation(view, *page);
+#endif
+}
+static std::wstring SelectedDirectory(const View& view, const std::wstring& value) {
+#ifdef SETUP_DEMO
+    auto path = fs::path(value).lexically_normal().make_preferred();
+    while (path != path.root_path() && path.filename().empty()) path = path.parent_path();
+    if (!path.is_absolute() || path == path.root_path()) throw std::runtime_error(Utf8(Text("Installer_InvalidDirectory")));
+    if (AppendInstallDirectoryName && _wcsicmp(path.filename().c_str(), InstallDirectoryName) != 0 &&
+        _wcsicmp(path.c_str(), view.demoDefaults.root.c_str()) != 0) path /= InstallDirectoryName;
+    return path.wstring();
+#else
+    static_cast<void>(view);
+    return Destination(value);
+#endif
 }
 static void SavePath(View& view, bool validate) {
     if (!view.directory) return;
     wchar_t path[32768]{};
     GetWindowTextW(view.directory, path, 32768);
-    view.options.root = validate ? Destination(path) : std::wstring(path);
+    view.options.root = validate ? SelectedDirectory(view, path) : std::wstring(path);
     if (view.desktop) view.options.desktop = SendMessageW(view.desktop, BM_GETCHECK, 0, 0) == BST_CHECKED;
     if (view.menu) view.options.menu = SendMessageW(view.menu, BM_GETCHECK, 0, 0) == BST_CHECKED;
     view.choices.root = view.options.root;
@@ -214,8 +275,12 @@ static void SavePath(View& view, bool validate) {
 }
 static bool StartupAvailable(const View& view) {
     if (StartupMode == StartupPolicy::Disabled || view.options.extract) return false;
+#ifdef SETUP_DEMO
+    return !view.demoNavigation || view.demoScenes[view.demoIndex].variation != DemoVariation::Unavailable;
+#else
     try { return !ConfiguredStartupTarget(Destination(view.options.root)).empty(); }
     catch (const std::exception&) { return false; }
+#endif
 }
 static bool StartupSelected(const View& view) {
     return StartupMode == StartupPolicy::Required ||
@@ -252,7 +317,7 @@ static void Browse(View& view) {
     Check(SUCCEEDED(folder->GetDisplayName(SIGDN_FILESYSPATH, &path)), "FolderPath");
     std::wstring selected(path);
     CoTaskMemFree(path);
-    view.options.root = Destination(selected);
+    view.options.root = SelectedDirectory(view, selected);
     SetWindowTextW(view.directory, view.options.root.c_str());
     RefreshStartupChoice(view);
 }
@@ -270,32 +335,44 @@ static std::string StatusKey(const View& view) {
     }
     return "Installer_Ready";
 }
-enum class TextStyle { Normal, Emphasis, Secondary };
+static bool IsVersionConfirmation(const View& view) {
+    return view.page == Page::Confirm && view.options.update && !view.options.extract && !view.uninstall;
+}
+enum class TextStyle { Normal, Emphasis, Secondary, Warning };
 struct TextBlock { std::wstring text; TextStyle style = TextStyle::Normal; int gap = 0; };
-static std::vector<TextBlock> OverviewBlocks(const View& view, const char* versionRestriction) {
-    if (view.uninstall) {
-        std::vector<TextBlock> blocks{{LabeledText("Installer_Directory", view.options.root)}};
-        auto data = UninstallDataSummary(view.options);
-        if (!data.empty()) blocks.push_back({LabeledText("Installer_DataDirectory", data), TextStyle::Secondary, 8});
-        return blocks;
+static std::vector<TextBlock> UninstallLocationBlocks(const Options& options, bool result) {
+    auto directory = LabeledText("Installer_Directory", options.root);
+    if (result) {
+        auto label = Text("Installer_ProgramDirectory");
+        if (label.empty()) label = BuiltInText("Installer_ProgramDirectory");
+        directory = label + L": " + options.root;
     }
+    std::vector<TextBlock> blocks{{std::move(directory)}};
+    auto data = UninstallDataSummary(options);
+    auto label = Text("Installer_DataDirectory");
+    if (result) {
+        if (data.empty()) data = BuiltInText("Installer_InfoNone");
+        if (label.empty()) label = BuiltInText("Installer_DataDirectory");
+    }
+    if (!label.empty() && !data.empty()) {
+        auto separator = data.find(L"\r\n") != std::wstring::npos ? L":\r\n" : L": ";
+        blocks.push_back({label + separator + data, TextStyle::Secondary, 8});
+    }
+    return blocks;
+}
+static std::vector<TextBlock> OverviewBlocks(const View& view, const char* versionRestriction) {
+    if (view.uninstall) return UninstallLocationBlocks(view.options, false);
     if (view.options.update && !view.options.extract) {
-        std::vector<TextBlock> blocks{{UpgradeSummary(view.installed, Version), TextStyle::Emphasis}};
-        if (versionRestriction) blocks.push_back({Text(versionRestriction), TextStyle::Normal, 8});
-        return blocks;
+        if (!versionRestriction) return {};
+        auto warning = Text(versionRestriction);
+        if (warning.empty()) warning = BuiltInText(versionRestriction);
+        return {{std::move(warning), TextStyle::Warning}};
     }
     std::vector<TextBlock> blocks{
         {Text(view.options.extract ? "Installer_ExtractDirectory" : "Installer_Directory"), TextStyle::Emphasis},
         {view.options.root}};
-    if (view.options.extract) {
+    if (view.options.extract)
         blocks.push_back({Text("Installer_ExtractOnly"), TextStyle::Secondary, 8});
-    } else {
-        auto menuSummary = view.options.menu ? "Installer_WillCreateStartMenu" : "Installer_WillSkipStartMenu";
-        blocks.push_back({Text(menuSummary), TextStyle::Secondary, 8});
-        if (view.options.desktop) blocks.push_back({Text("Installer_WillCreateDesktop"), TextStyle::Secondary, 8});
-        if (StartupAvailable(view) && StartupSelected(view))
-            blocks.push_back({StartupLabel(), TextStyle::Secondary, 8});
-    }
     return blocks;
 }
 static std::wstring Overview(const std::vector<TextBlock>& blocks) {
@@ -315,11 +392,11 @@ static std::wstring HomeText(const View& view) {
     if (!body.empty() && !version.empty()) body += L"\r\n";
     return body + version;
 }
-static int TextHeight(View& view, const std::wstring& text, HFONT font = nullptr) {
+static int TextHeight(View& view, const std::wstring& text, HFONT font = nullptr, int width = 520) {
     if (text.empty()) return 0;
     HDC context = GetDC(view.host);
     HGDIOBJ previous = SelectObject(context, font ? font : view.font);
-    RECT rectangle{0, 0, Scale(view, 520), 0};
+    RECT rectangle{0, 0, Scale(view, width), 0};
     DrawTextW(context, text.c_str(), static_cast<int>(text.size()), &rectangle, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
     SelectObject(context, previous);
     ReleaseDC(view.host, context);
@@ -339,8 +416,88 @@ static void RenderBlocks(View& view, const std::vector<TextBlock>& blocks, int t
         if (block.text.empty()) continue;
         top += block.gap;
         int height = TextHeight(view, block.text, BlockFont(view, block));
-        Control(view, L"STATIC", block.text, 0, 20, top, 520, height, 0, BlockFont(view, block), block.style == TextStyle::Secondary);
+        auto label = Control(view, L"STATIC", block.text, 0, 20, top, 520, height, 0, BlockFont(view, block), block.style == TextStyle::Secondary);
+        if (block.style == TextStyle::Warning) SetPropW(label, L"Setup.WarningText", reinterpret_cast<HANDLE>(1));
         top += height;
+    }
+}
+struct ConfirmationItem {
+    std::wstring label;
+    int id = 0;
+    bool selected = false, required = false;
+    int x = 0, y = 0, width = 0, height = 0;
+    bool multiline = false;
+};
+static std::vector<ConfirmationItem> ConfirmationItems(View& view) {
+    std::vector<ConfirmationItem> items;
+    if (view.options.extract) return items;
+    if (!view.uninstall && !view.options.update) {
+        items.push_back({Text(view.options.menu ? "Installer_WillCreateStartMenu" : "Installer_WillSkipStartMenu")});
+        if (view.options.desktop) items.push_back({Text("Installer_WillCreateDesktop")});
+        if (StartupAvailable(view) && StartupSelected(view)) items.push_back({StartupLabel()});
+    }
+    if (view.operation.Pending()) return items;
+    if (view.uninstall && !UninstallDataTargets(view.options).empty()) {
+        auto label = Text("Installer_RetainData");
+        if (label.empty()) view.options.keepData = true;
+        else items.push_back({std::move(label), KeepData, view.options.keepData});
+    }
+    const auto& action = view.uninstall ? PostUninstall : PostInstall;
+    if (action.mode != PostActionPolicy::Disabled) {
+        auto label = Text(action.friendlyName);
+        if (label.empty()) label = BuiltInText(action.friendlyName);
+        items.push_back({std::move(label), PostAction, PostActionEnabled(action, view.options.postAction), action.mode == PostActionPolicy::Required});
+    }
+    return items;
+}
+static HFONT ConfirmationFont(const View& view, const ConfirmationItem& item) {
+    if (item.id == KeepData) return view.emphasisFont;
+    return item.id ? view.font : view.metadataFont;
+}
+static int SingleLineWidth(HDC context, const std::wstring& text) {
+    RECT bounds{};
+    DrawTextW(context, text.c_str(), static_cast<int>(text.size()), &bounds, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
+    return bounds.right;
+}
+static int LayoutConfirmationItems(View& view, std::vector<ConfirmationItem>& items) {
+    constexpr int width = 520, gap = 16, checkboxSpace = 26;
+    int left = 0, top = 0, rowHeight = 0;
+    HDC context = GetDC(view.host);
+    auto original = SelectObject(context, view.font);
+    for (auto& item : items) {
+        if (item.label.empty()) continue;
+        auto font = ConfirmationFont(view, item);
+        SelectObject(context, font);
+        int inset = item.id ? checkboxSpace : 0;
+        int needed = MulDiv(SingleLineWidth(context, item.label), 96, view.dpi) + inset + 2;
+        item.multiline = needed > width || item.label.find_first_of(L"\r\n") != std::wstring::npos;
+        item.width = item.multiline ? width : needed;
+        item.height = item.multiline ? std::clamp(TextHeight(view, item.label, font, width - inset), 24, 52) : 24;
+        if (left + item.width > width) {
+            left = 0;
+            top += rowHeight;
+            rowHeight = 0;
+        }
+        item.x = left;
+        item.y = top;
+        left += item.width + gap;
+        rowHeight = std::max(rowHeight, item.height);
+    }
+    SelectObject(context, original);
+    ReleaseDC(view.host, context);
+    return top + rowHeight;
+}
+static void RenderConfirmationItems(View& view, const std::vector<ConfirmationItem>& items, int top) {
+    for (const auto& item : items) {
+        if (item.label.empty()) continue;
+        auto font = ConfirmationFont(view, item);
+        if (item.id) {
+            DWORD style = BS_AUTOCHECKBOX | (item.required ? WS_DISABLED : WS_TABSTOP) | (item.multiline ? BS_MULTILINE : 0);
+            auto checkbox = Control(view, L"BUTTON", item.label, style, 20 + item.x, top + item.y, item.width, item.height, item.id, font);
+            SendMessageW(checkbox, BM_SETCHECK, item.selected ? BST_CHECKED : BST_UNCHECKED, 0);
+        } else {
+            Control(view, L"STATIC", item.label, item.multiline ? 0 : SS_CENTERIMAGE, 20 + item.x, top + item.y, item.width, item.height, 0, font, true);
+        }
     }
 }
 static void ClearControls(View& view) {
@@ -357,16 +514,22 @@ static Page ComponentDetails(const View& view) {
 static Page InstallDetails(const View& view) {
     return view.options.update ? ComponentDetails(view) : Page::Directory;
 }
+static bool HasCustomResultPage(const View& view) {
+    return !view.uninstall && view.custom && (!view.options.extract || ShowCustomAfterExtract);
+}
 static std::wstring HeadingText(const View& view) {
     switch (view.page) {
         case Page::Welcome: return Text(view.uninstall ? "Installer_UninstallTitle" : view.installed ? "Installer_UpgradeTitle" : "Installer_Title");
         case Page::Directory: return Text("Installer_Choose");
-        case Page::Confirm: return Text("Installer_Overview");
+        case Page::Confirm: return Text(IsVersionConfirmation(view) ? "Installer_VersionChange" : "Installer_Overview");
         case Page::Eula:
         case Page::Custom: {
             auto page = view.page == Page::Eula ? view.eula : view.custom;
-            auto title = page->title ? page->title() : nullptr;
-            return title ? title : L"";
+            auto title = page && page->title ? page->title() : nullptr;
+            if (title && std::wstring_view(title).find_first_not_of(L" \t\r\n") != std::wstring_view::npos) return title;
+            const auto* key = view.page == Page::Eula ? "Installer_EulaTitle" : "Installer_CustomTitle";
+            auto fallback = Text(key);
+            return fallback.empty() ? BuiltInText(key) : fallback;
         }
         case Page::Result:
         case Page::Final: return Text(view.operation.phase == OperationPhase::Succeeded ? "Installer_Complete" : "Installer_FailedTitle");
@@ -379,6 +542,27 @@ static std::wstring HeadingText(const View& view) {
     }
     return {};
 }
+static void RenderVersionComparison(View& view) {
+    constexpr int valueWidth = 212;
+    auto onPanel = [](HWND control) {
+        if (control) SetPropW(control, L"Setup.Surface", reinterpret_cast<HANDLE>(1));
+    };
+    auto version = [&](const char* key, std::wstring value, int x) {
+        onPanel(Control(view, L"STATIC", Text(key), 0, x, 86, valueWidth, 20, 0, view.metadataFont, true));
+        if (value.empty()) value = Text("Installer_UnknownVersion");
+        auto context = GetDC(view.host);
+        auto previous = SelectObject(context, view.titleFont);
+        auto font = SingleLineWidth(context, value) <= Scale(view, valueWidth) ? view.titleFont : view.emphasisFont;
+        SelectObject(context, previous);
+        ReleaseDC(view.host, context);
+        onPanel(Control(view, L"STATIC", value, SS_CENTERIMAGE | SS_ENDELLIPSIS, x, 106, valueWidth, 28, 0, font));
+    };
+    version("Installer_InstalledVersion", view.installed.version, 36);
+    auto arrow = Control(view, L"STATIC", L"\u2192", SS_CENTER | SS_CENTERIMAGE, 254, 97, 52, 30, 0, view.titleFont);
+    onPanel(arrow);
+    SetPropW(arrow, L"Setup.AccentText", reinterpret_cast<HANDLE>(1));
+    version("Installer_TargetVersion", Version, 312);
+}
 static std::wstring LockText(const char* key) {
     auto translated = Text(key);
     return translated.empty() ? BuiltInText(key) : translated;
@@ -386,20 +570,37 @@ static std::wstring LockText(const char* key) {
 static void RenderLocks(View& view) {
     const auto& report = *view.locks;
     auto heading = LockText("Installer_LocksTitle");
-    Control(view, L"STATIC", heading, 0, 20, 14, 444, 32, 0, view.titleFont);
-    auto programsLabel = LockText("Installer_LockedPrograms");
-    auto filesLabel = LockText("Installer_LockedFiles");
-    std::wstring programs, files;
-    for (const auto& program : report.programs) programs += program + L"\r\n";
-    for (const auto& file : report.files) files += file.wstring() + L"\r\n";
-    if (programs.empty()) programs = LockText("Installer_NoLockedPrograms");
-    if (files.empty()) files = LockText("Installer_NoLockedFiles");
-    constexpr DWORD listStyle = WS_BORDER | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL |
-        ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL;
-    Control(view, L"STATIC", programsLabel, 0, 20, 52, 520, 20, 0, view.emphasisFont);
-    Control(view, L"EDIT", programs, listStyle, 20, 74, 520, 62);
-    Control(view, L"STATIC", filesLabel, 0, 20, 146, 520, 20, 0, view.emphasisFont);
-    Control(view, L"EDIT", files, listStyle, 20, 168, 520, 64);
+    constexpr int headingWidth = 444;
+    Control(view, L"STATIC", heading, 0, 20, 14, headingWidth, 32, 0, view.titleFont);
+    Control(view, L"STATIC", LockText("Installer_LockedItems"), 0, 20, 60, headingWidth, 20, 0, view.emphasisFont);
+    if (report.programs.empty() && report.files.empty()) {
+        Control(view, L"STATIC", LockText("Installer_NoLockedItems"), 0, 20, 90, 520, 24, 0, view.metadataFont, true);
+    } else {
+        auto list = Control(view, WC_LISTVIEWW, L"", WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL,
+            20, 84, 520, 148, LockedItems);
+        ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+        ListView_SetBkColor(list, view.colors.background);
+        ListView_SetTextBkColor(list, view.colors.background);
+        ListView_SetTextColor(list, view.colors.text);
+        LVCOLUMNW column{};
+        column.mask = LVCF_WIDTH;
+        column.cx = Scale(view, 520);
+        SendMessageW(list, LVM_INSERTCOLUMNW, 0, reinterpret_cast<LPARAM>(&column));
+        int index = 0;
+        auto add = [&](const std::wstring& text) {
+            LVITEMW item{};
+            item.mask = LVIF_TEXT;
+            item.iItem = index++;
+            item.pszText = const_cast<wchar_t*>(text.c_str());
+            SendMessageW(list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
+        };
+        for (const auto& program : report.programs) add(program);
+        for (const auto& file : report.files) add(file.wstring());
+        ListView_SetColumnWidth(list, 0, LVSCW_AUTOSIZE);
+        RECT bounds{};
+        GetClientRect(list, &bounds);
+        ListView_SetColumnWidth(list, 0, std::max(static_cast<int>(bounds.right), ListView_GetColumnWidth(list, 0)));
+    }
     Control(view, L"BUTTON", LockText("Installer_Cancel"),
         WS_TABSTOP | BS_OWNERDRAW, 20, view.height - 52, 100, 32, Cancel);
     auto retry = Control(view, L"BUTTON", LockText("Installer_LocksRetry"),
@@ -469,8 +670,10 @@ static LRESULT CALLBACK InformationContentProcedure(HWND window, UINT message, W
         auto notification = reinterpret_cast<NMHDR*>(lParam);
         if (notification->idFrom == ProjectGitHub) {
             if (notification->code == NM_CLICK || notification->code == NM_RETURN) {
+#ifndef SETUP_DEMO
                 auto result = ShellExecuteW(view.host, L"open", ProjectUrl, nullptr, nullptr, SW_SHOWNORMAL);
                 if (reinterpret_cast<INT_PTR>(result) <= 32) Log(L"Could not open the EricSoftInstaller project page");
+#endif
                 return 0;
             }
             if (notification->code == NM_SETFOCUS) ScrollInformation(view, GetParent(window), 0);
@@ -565,10 +768,12 @@ static void RenderInformation(View& view) {
     top = addLabel(BuiltInText("Installer_InfoApp"), 0, top, width, true);
 
     auto installedDirectory = view.installed.root;
+#ifndef SETUP_DEMO
     if (view.uninstall) {
         try { installedDirectory = Find(view.options.root, view.options.owner).root; }
         catch (const std::exception&) { Log(L"Could not read the installed directory for the information page"); }
     }
+#endif
     auto installDirectory = fs::path(installedDirectory);
     if (installDirectory.empty() && HasConfiguredInstallDirectory) {
         for (const auto& row : InstallerInformation) {
@@ -591,8 +796,14 @@ static void RenderInformation(View& view) {
                 break;
             case InstallerInfoFormat::StartupExecutable: {
                 if (!installedDirectory.empty()) {
+#ifdef SETUP_DEMO
+                    auto target = fs::path(ExpandInstallDirectory(value, installDirectory));
+                    value = (installDirectory / target).lexically_normal().make_preferred().wstring();
+                    break;
+#else
                     auto target = ConfiguredStartupTarget(installDirectory, false);
                     if (!target.empty()) { value = std::move(target); break; }
+#endif
                 }
                 if (!installDirectory.empty()) value = ExpandInstallDirectory(std::move(value), installDirectory);
                 break;
@@ -624,22 +835,33 @@ static void Render(View& view) {
     ClearControls(view);
     if (view.page == Page::Locks) { RenderLocks(view); return; }
     if (view.page == Page::Information) { RenderInformation(view); return; }
+#ifndef SETUP_DEMO
     if (view.page == Page::Welcome && !view.uninstall) view.installed = RegisteredInstallation(view.options.owner);
-    bool upgradeConfirmation = view.page == Page::Confirm && view.options.update && !view.options.extract && !view.uninstall;
+#endif
+    bool upgradeConfirmation = IsVersionConfirmation(view);
     auto versionRestriction = upgradeConfirmation ? InstallVersionRestriction(view.installed.version, Version) : nullptr;
-    int contentTop = upgradeConfirmation ? 76 : 86;
-    auto blocks = OverviewBlocks(view, versionRestriction);
+    int contentTop = upgradeConfirmation ? 154 : 86;
+    auto blocks = view.page == Page::Confirm ? OverviewBlocks(view, versionRestriction) : std::vector<TextBlock>{};
+    auto items = view.page == Page::Confirm ? ConfirmationItems(view) : std::vector<ConfirmationItem>{};
+    int itemHeight = items.empty() ? 0 : LayoutConfirmationItems(view, items);
+    int confirmationSpace = view.height - 64 - contentTop - (view.operation.Pending() ? 47 : 0);
+    if (itemHeight > confirmationSpace - 24) {
+        for (auto& item : items) {
+            if (!item.id) blocks.push_back({std::move(item.label), TextStyle::Secondary});
+        }
+        std::erase_if(items, [](const ConfirmationItem& item) { return !item.id; });
+        itemHeight = items.empty() ? 0 : LayoutConfirmationItems(view, items);
+    }
     auto body = view.page == Page::Welcome ? HomeText(view) : Overview(blocks);
     int measuredBodyHeight = view.page == Page::Welcome ? TextHeight(view, body) : BlocksHeight(view, blocks);
-    int bodyHeight = std::min(104, measuredBodyHeight);
-    bool dataChoice = view.uninstall && view.page == Page::Confirm && !view.operation.Pending() &&
-        !UninstallDataTargets(view.options).empty();
+    int bodyLimit = itemHeight || upgradeConfirmation ? std::min(104, confirmationSpace - itemHeight) : 104;
+    int bodyHeight = std::min(bodyLimit, measuredBodyHeight);
     auto statusMessage = Text(StatusKey(view));
     if (!view.failureReason.empty()) statusMessage += L"\r\n" + view.failureReason;
     int statusHeight = TextHeight(view, statusMessage, view.emphasisFont);
     int messageHeight = std::min(64, statusHeight);
     int pathHeight = std::min(64, TextHeight(view, view.options.root, view.metadataFont));
-    int statusTop = contentTop + bodyHeight + 12;
+    int statusTop = contentTop + bodyHeight + (itemHeight ? itemHeight + 8 : 12);
     int pathTop = 86 + messageHeight + 12;
     SetWindowTextW(view.host, Text(view.uninstall ? "Installer_UninstallWindowTitle" : "Installer_WindowTitle").c_str());
     Control(view, L"STATIC", HeadingText(view), 0, 20, 14, 444, 32, 0, view.titleFont);
@@ -659,7 +881,7 @@ static void Render(View& view) {
     } else if (view.page == Page::Eula) {
         Button(view, "Installer_Back", 20, 100, Back);
         Button(view, "Installer_Next", 332, 100, Action);
-        DrawPageContent(view, *view.eula);
+        DrawPageContent(view, view.eula);
     } else if (view.page == Page::Directory) {
         Control(view, L"STATIC", Text(view.options.extract ? "Installer_ExtractDirectory" : "Installer_Directory"), 0, 20, 86, 520, 20, 0, view.emphasisFont);
         view.directory = Control(view, L"EDIT", view.options.root, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 20, 110, 412, 30, Directory);
@@ -701,40 +923,49 @@ static void Render(View& view) {
         Button(view, "Installer_Back", 20, 100, Back);
         Button(view, "Installer_Next", 332, 100, Action);
     } else if (view.page == Page::Confirm) {
-        if (measuredBodyHeight > bodyHeight)
-            Control(view, L"EDIT", body, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 20, contentTop, 520, bodyHeight);
-        else RenderBlocks(view, blocks, contentTop);
-        if (dataChoice) {
-            HWND keep = Control(view, L"BUTTON", Text("Installer_RetainData"), WS_TABSTOP | BS_AUTOCHECKBOX, 20, statusTop, 520, 24, KeepData, view.emphasisFont);
-            if (keep) SendMessageW(keep, BM_SETCHECK, view.options.keepData ? BST_CHECKED : BST_UNCHECKED, 0);
-            else view.options.keepData = true;
-        }
+        if (upgradeConfirmation) RenderVersionComparison(view);
+        if (measuredBodyHeight > bodyHeight) {
+            auto summary = Control(view, L"EDIT", body, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 20, contentTop, 520, bodyHeight);
+            if (versionRestriction) SetPropW(summary, L"Setup.WarningText", reinterpret_cast<HANDLE>(1));
+        } else RenderBlocks(view, blocks, contentTop);
+        RenderConfirmationItems(view, items, contentTop + bodyHeight);
         HWND back = Button(view, "Installer_Back", 20, 100, Back);
         HWND action = Button(view, view.uninstall ? "Installer_Uninstall" : view.options.extract ? "Installer_BeginExtract" : view.options.update ? "Installer_BeginUpgrade" : "Installer_BeginInstall", 332, 100, Action);
         EnableWindow(back, !view.operation.Pending());
         EnableWindow(action, !view.operation.Pending() && !versionRestriction);
     } else if (view.page == Page::Custom) {
         Button(view, "Installer_Next", 332, 100, Action);
-        DrawPageContent(view, *view.custom);
+        DrawPageContent(view, view.custom);
     } else {
         if (statusHeight > messageHeight)
             Control(view, L"EDIT", statusMessage, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP,
                 20, 86, 520, messageHeight, Status, view.emphasisFont);
         else Control(view, L"STATIC", statusMessage, 0, 20, 86, 520, messageHeight, Status, view.emphasisFont);
-        if (view.uninstall && view.options.keepData && view.operation.phase == OperationPhase::Succeeded &&
-            !UninstallDataTargets(view.options).empty()) {
-            auto dataPath = UninstallDataSummary(view.options);
-            HWND label = Control(view, L"STATIC", Text("Installer_RetainedDataLocation"), 0, 20, pathTop, 520, 20, 0, view.metadataFont, true);
-            Control(view, L"STATIC", dataPath, 0, 20, pathTop + (label ? 24 : 0), 520, std::min(64, TextHeight(view, dataPath)));
+        if (view.uninstall) {
+            auto locations = UninstallLocationBlocks(view.options, true);
+            int space = view.height - 64 - pathTop;
+            if (BlocksHeight(view, locations) > space) {
+                Control(view, L"EDIT", Overview(locations), ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP,
+                    20, pathTop, 520, space);
+            } else RenderBlocks(view, locations, pathTop);
         } else Control(view, L"STATIC", view.options.root, 0, 20, pathTop, 520, pathHeight, 0, view.metadataFont, true);
         if (view.page == Page::Result) {
             Button(view, "Installer_Next", 332, 100, Action);
         } else if (!view.uninstall && view.operation.phase == OperationPhase::Succeeded) {
             HWND path = Button(view, "Installer_OpenDirectory", view.options.extract ? 332 : 192, view.options.extract ? 100 : 116, OpenDirectory);
+#ifdef SETUP_DEMO
+            bool available = view.demoNavigation && view.demoScenes[view.demoIndex].variation != DemoVariation::Unavailable;
+            EnableWindow(path, available);
+#else
             EnableWindow(path, fs::is_directory(view.options.root));
+#endif
             if (!view.options.extract) {
                 HWND app = Button(view, "Installer_OpenApplication", 316, 116, OpenApplication);
+#ifdef SETUP_DEMO
+                EnableWindow(app, available);
+#else
                 EnableWindow(app, fs::is_regular_file(fs::path(view.options.root) / MainExecutable));
+#endif
             }
         }
     }
@@ -752,7 +983,9 @@ static void Render(View& view) {
     if (!focus || !IsWindowEnabled(focus)) view.defaultButton = 0;
     if (!view.operation.Pending() && view.defaultButton) SetFocus(focus);
     InvalidateRect(view.host, nullptr, TRUE);
+#ifndef SETUP_DEMO
     Log(L"Modern installer page=" + std::to_wstring(static_cast<int>(view.page)) + L" phase=" + std::to_wstring(static_cast<int>(view.operation.phase)));
+#endif
 }
 static void DrawButton(View& view, const DRAWITEMSTRUCT& item) {
     bool enabled = (item.itemState & ODS_DISABLED) == 0;
@@ -821,10 +1054,325 @@ static void Paint(View& view) {
     FillRect(memory, &client, view.background);
     if (view.icon && view.page != Page::Information && (ShowHomeIcon || view.page != Page::Welcome || view.uninstall))
         DrawIconEx(memory, Scale(view, 484), Scale(view, 16), view.icon, Scale(view, 56), Scale(view, 56), 0, nullptr, DI_NORMAL);
+    if (IsVersionConfirmation(view)) {
+        auto outline = CreatePen(PS_SOLID, Scale(view, 1), view.colors.border);
+        auto previousPen = SelectObject(memory, outline);
+        auto previousBrush = SelectObject(memory, view.surface);
+        RoundRect(memory, Scale(view, 20), Scale(view, 74), Scale(view, 540), Scale(view, 144), Scale(view, 16), Scale(view, 16));
+        SelectObject(memory, previousBrush);
+        SelectObject(memory, previousPen);
+        DeleteObject(outline);
+    }
     BitBlt(output, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
     SelectObject(memory, old); DeleteObject(bitmap); DeleteDC(memory);
     EndPaint(view.host, &paint);
 }
+#ifdef SETUP_DEMO
+static bool DemoIsUpdate(DemoMode mode) {
+    return mode == DemoMode::Upgrade || mode == DemoMode::SameVersion || mode == DemoMode::Downgrade;
+}
+static void SetDemoLocks(View& view, DemoVariation variation) {
+    view.demoLocks = {};
+    if (variation != DemoVariation::NoPrograms && variation != DemoVariation::NoLocks)
+        view.demoLocks.programs = {std::wstring(MainExecutable) + L" (PID 4242)"};
+    if (variation != DemoVariation::NoFiles && variation != DemoVariation::NoLocks)
+        view.demoLocks.files = {fs::path(view.options.root) / MainExecutable};
+    view.demoLocks.canTerminate = variation == DemoVariation::Default || variation == DemoVariation::NoFiles;
+    view.locks = &view.demoLocks;
+}
+static void SetDemoMode(View& view, DemoMode mode) {
+    using Phase = OperationPhase;
+    using Variation = DemoVariation;
+    view.demoMode = mode;
+    view.demoIndex = 0;
+    auto& scenes = view.demoScenes;
+    scenes = {{Page::Welcome, "Installer_DemoWelcome"}, {Page::Information, "Installer_InformationTitle"}};
+    const bool uninstall = mode == DemoMode::Uninstall, extract = mode == DemoMode::Extract;
+    if (!uninstall) {
+        scenes.push_back({Page::Eula, "Installer_DemoEula", Phase::Ready, Variation::Unavailable});
+        scenes.push_back({Page::Eula, "Installer_DemoEulaReady"});
+        if (mode == DemoMode::Install || extract) {
+            scenes.push_back({Page::Directory, "Installer_DemoDirectory"});
+            if (!extract) {
+                scenes.push_back({Page::Directory, "Installer_DemoAlternate", Phase::Ready, Variation::Alternate});
+                if (StartupMode != StartupPolicy::Disabled)
+                    scenes.push_back({Page::Directory, "Installer_DemoStartupUnavailable", Phase::Ready, Variation::Unavailable});
+            }
+        }
+        if (!extract) {
+            scenes.push_back({Page::Components, "Installer_Components"});
+            if (!Components.empty()) {
+                scenes.push_back({Page::Components, "Installer_DemoAllComponents", Phase::Ready, Variation::AllSelected});
+                scenes.push_back({Page::Components, "Installer_DemoNoComponents", Phase::Ready, Variation::NoneSelected});
+            }
+        }
+    }
+    scenes.push_back({Page::Confirm, "Installer_Overview"});
+    if (!extract)
+        scenes.push_back({Page::Confirm, "Installer_DemoAlternate", Phase::Ready, Variation::Alternate});
+    scenes.insert(scenes.end(), {
+        {Page::Confirm, "Installer_DemoRunning", Phase::Running},
+        {Page::Locks, "Installer_DemoLocks", Phase::Running},
+        {Page::Locks, "Installer_DemoLocksRetryOnly", Phase::Running, Variation::Alternate},
+        {Page::Locks, "Installer_NoLockedPrograms", Phase::Running, Variation::NoPrograms},
+        {Page::Locks, "Installer_NoLockedFiles", Phase::Running, Variation::NoFiles},
+        {Page::Locks, "Installer_DemoNoLocks", Phase::Running, Variation::NoLocks},
+        {Page::Confirm, "Installer_DemoCancelling", Phase::Cancelling}
+    });
+    if (uninstall) {
+        scenes.push_back({Page::Final, "Installer_DemoDataRetained", Phase::Succeeded, Variation::KeepData});
+        scenes.push_back({Page::Final, "Installer_DemoDataRemoved", Phase::Succeeded, Variation::RemoveData});
+    } else {
+        scenes.insert(scenes.end(), {
+            {Page::Result, "Installer_DemoResult", Phase::Succeeded},
+            {Page::Custom, "Installer_DemoCustom", Phase::Succeeded, Variation::Unavailable},
+            {Page::Custom, "Installer_DemoCustomReady", Phase::Succeeded},
+            {Page::Final, "Installer_Complete", Phase::Succeeded},
+            {Page::Final, "Installer_DemoOpenUnavailable", Phase::Succeeded, Variation::Unavailable}
+        });
+    }
+    scenes.push_back({Page::Final, "Installer_FailedTitle", Phase::Failed});
+    scenes.push_back({Page::Final, "Installer_DemoCancelled", Phase::Cancelled});
+}
+static void ApplyDemoScene(View& view) {
+    const auto& scene = view.demoScenes[view.demoIndex];
+    view.options = view.choices;
+    view.uninstall = view.demoMode == DemoMode::Uninstall;
+    view.options.extract = view.demoMode == DemoMode::Extract;
+    view.options.update = DemoIsUpdate(view.demoMode);
+    view.installed = {};
+    if (view.options.update || view.uninstall) {
+        view.installed.id = L"demo";
+        view.installed.root = view.options.root;
+        view.installed.version = Version;
+        if (view.demoMode == DemoMode::Upgrade) view.installed.version = L"0.0.0";
+        if (view.demoMode == DemoMode::Downgrade) view.installed.version = L"65535.65535.65535.65535";
+    }
+    view.page = scene.page;
+    view.operation.phase = scene.phase;
+    view.cancelAccepted = scene.phase == OperationPhase::Cancelling;
+    view.failureReason = scene.phase == OperationPhase::Failed ? BuiltInText("Installer_DemoFailureDetail") : std::wstring{};
+    if (scene.variation == DemoVariation::Alternate && scene.page != Page::Locks) {
+        view.options.desktop = !view.options.desktop;
+        view.options.menu = !view.options.menu;
+        view.options.keepData = !view.options.keepData;
+        view.options.startup = !StartupSelected(view);
+        const auto& action = view.uninstall ? PostUninstall : PostInstall;
+        view.options.postAction = !PostActionEnabled(action, {});
+    }
+    if (scene.variation == DemoVariation::KeepData) view.options.keepData = true;
+    if (scene.variation == DemoVariation::RemoveData) view.options.keepData = false;
+    if (scene.variation == DemoVariation::NoneSelected) view.options.components = L"none";
+    if (scene.variation == DemoVariation::AllSelected) {
+        std::wstring selected;
+        for (const auto& component : Components) {
+            if (!selected.empty()) selected += L',';
+            selected += component.id;
+        }
+        view.options.components = std::move(selected);
+    }
+    if (scene.page == Page::Locks) SetDemoLocks(view, scene.variation);
+    else view.locks = nullptr;
+}
+static void UpdateDemoPosition(const View& view) {
+    const auto controls = view.demoControls;
+    const auto& scene = view.demoScenes[view.demoIndex];
+    auto position = std::to_wstring(view.demoIndex + 1) + L"/" + std::to_wstring(view.demoScenes.size()) +
+        L"  \u00b7  " + BuiltInText(scene.label);
+    if (!view.demoNavigation) position = BuiltInText("Installer_DemoInteractive");
+    SetDlgItemTextW(controls, DemoPosition, position.c_str());
+    EnableWindow(GetDlgItem(controls, DemoPrevious), view.demoNavigation && view.demoIndex > 0);
+    EnableWindow(GetDlgItem(controls, DemoNext), view.demoNavigation && view.demoIndex + 1 < view.demoScenes.size());
+}
+static void RenderDemoScene(View& view) {
+    const auto previousFocus = GetFocus();
+    ApplyDemoScene(view);
+    Render(view);
+    UpdateDemoPosition(view);
+    const auto controls = view.demoControls;
+    if (IsChild(controls, previousFocus)) {
+        SetFocus(IsWindowEnabled(previousFocus) ? previousFocus : GetDlgItem(controls, DemoModeChoice));
+    }
+}
+static void StopDemoTimer(View& view) {
+    if (view.demoTimer) KillTimer(view.host, std::exchange(view.demoTimer, 0));
+}
+static void ResetDemo(View& view, DemoMode mode) {
+    StopDemoTimer(view);
+    ++view.demoTimerSequence;
+    view.demoPendingLocks = false;
+    view.choices = view.demoDefaults;
+    SetDemoMode(view, mode);
+    RenderDemoScene(view);
+}
+static void StartDemoTimer(View& view, UINT delay) {
+    StopDemoTimer(view);
+    view.demoTimer = SetTimer(view.host, ++view.demoTimerSequence, delay, nullptr);
+    Check(view.demoTimer != 0, "StartDemoTimer");
+}
+static void AdvanceDemoOperation(View& view) {
+    StopDemoTimer(view);
+    if (std::exchange(view.demoPendingLocks, false)) {
+        SetDemoLocks(view, DemoVariation::Default);
+        view.page = Page::Locks;
+    } else {
+        view.operation.Finish(view.cancelAccepted, true);
+        view.page = !view.cancelAccepted && HasCustomResultPage(view) ? Page::Result : Page::Final;
+    }
+    Render(view);
+}
+static void Begin(View& view) {
+    view.operation.Begin();
+    view.demoPendingLocks = view.uninstall || view.options.update;
+    StartDemoTimer(view, 750);
+    Render(view);
+}
+static void FinishLockPage(View& view, LockDecision choice) {
+    view.locks = nullptr;
+    view.page = Page::Confirm;
+    if (choice == LockDecision::Cancel) {
+        view.cancelAccepted = true;
+        view.operation.Cancel();
+    }
+    StartDemoTimer(view, choice == LockDecision::Cancel ? 300 : 750);
+    Render(view);
+}
+static void CancelOperation(View& view) {
+    if (view.page == Page::Locks) { FinishLockPage(view, LockDecision::Cancel); return; }
+    if (view.cancelAccepted && view.operation.Pending()) return;
+    auto confirmation = Text("Installer_CancelConfirm");
+    if (view.page != Page::Welcome && !view.operation.Terminal() && !confirmation.empty()) {
+        StopDemoTimer(view);
+        auto sequence = view.demoTimerSequence;
+        auto choice = MessageBoxW(view.host, confirmation.c_str(), Product, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
+        if (sequence != view.demoTimerSequence) return;
+        if (choice != IDYES) {
+            if (view.operation.Pending()) StartDemoTimer(view, 750);
+            return;
+        }
+    }
+    if (!view.operation.Pending()) { ResetDemo(view, view.demoMode); return; }
+    view.demoPendingLocks = false;
+    view.cancelAccepted = true;
+    view.operation.Cancel();
+    StartDemoTimer(view, 300);
+    Render(view);
+}
+static void LayoutDemoControls(View& view) {
+    auto window = view.demoControls;
+    const auto dpi = static_cast<int>(GetDpiForWindow(window));
+    const auto scale = [dpi](int value) { return MulDiv(value, dpi, 96); };
+    auto font = CreateFontW(-scale(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    auto place = [&](int id, int x, int y, int width, int height) {
+        auto control = GetDlgItem(window, id);
+        MoveWindow(control, scale(x), scale(y), scale(width), scale(height), TRUE);
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    };
+    place(DemoModeChoice, 10, 8, 328, 180);
+    place(DemoPrevious, 10, 38, 75, 26);
+    place(DemoNext, 263, 38, 75, 26);
+    place(DemoPosition, 90, 38, 168, 26);
+    place(DemoNavigationToggle, 10, 69, 328, 24);
+    if (view.demoFont) DeleteObject(view.demoFont);
+    view.demoFont = font;
+}
+static LRESULT CALLBACK DemoControlsProcedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_NCCREATE) {
+        auto view = static_cast<View*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
+        view->demoControls = window;
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(view));
+    }
+    auto view = reinterpret_cast<View*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!view) return DefWindowProcW(window, message, wParam, lParam);
+    try {
+        switch (message) {
+            case WM_CREATE: {
+                auto add = [&](const wchar_t* type, const wchar_t* label, DWORD style, int id) {
+                    auto control = CreateWindowExW(0, type, label, WS_CHILD | WS_VISIBLE | style,
+                        0, 0, 0, 0, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+                    Check(control != nullptr, "CreateDemoControl");
+                    return control;
+                };
+                auto modes = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, DemoModeChoice);
+                for (const auto* key : DemoModeLabels) {
+                    auto label = BuiltInText(key);
+                    SendMessageW(modes, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+                }
+                SendMessageW(modes, CB_SETCURSEL, static_cast<WPARAM>(view->demoMode), 0);
+                add(L"BUTTON", BuiltInText("Installer_DemoPrevious").c_str(), WS_TABSTOP, DemoPrevious);
+                add(L"BUTTON", BuiltInText("Installer_DemoNext").c_str(), WS_TABSTOP, DemoNext);
+                add(L"STATIC", L"", SS_CENTER | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, DemoPosition);
+                auto navigation = add(L"BUTTON", BuiltInText("Installer_DemoForceNavigation").c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, DemoNavigationToggle);
+                SendMessageW(navigation, BM_SETCHECK, view->demoNavigation ? BST_CHECKED : BST_UNCHECKED, 0);
+                LayoutDemoControls(*view);
+                UpdateDemoPosition(*view);
+                return 0;
+            }
+            case WM_COMMAND:
+                if (LOWORD(wParam) == DemoModeChoice && HIWORD(wParam) == CBN_SELCHANGE) {
+                    auto selection = SendDlgItemMessageW(window, DemoModeChoice, CB_GETCURSEL, 0, 0);
+                    if (selection >= 0 && selection < static_cast<LRESULT>(DemoModeLabels.size())) {
+                        ResetDemo(*view, static_cast<DemoMode>(selection));
+                    }
+                } else if (HIWORD(wParam) == BN_CLICKED) {
+                    if (LOWORD(wParam) == DemoNavigationToggle) {
+                        const bool enabled = SendDlgItemMessageW(window, DemoNavigationToggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                        if (view->demoNavigation != enabled) {
+                            view->demoNavigation = enabled;
+                            ResetDemo(*view, view->demoMode);
+                        }
+                    } else if (view->demoNavigation && LOWORD(wParam) == DemoPrevious && view->demoIndex > 0) {
+                        --view->demoIndex;
+                        RenderDemoScene(*view);
+                    } else if (view->demoNavigation && LOWORD(wParam) == DemoNext && view->demoIndex + 1 < view->demoScenes.size()) {
+                        ++view->demoIndex;
+                        RenderDemoScene(*view);
+                    }
+                }
+                return 0;
+            case WM_DPICHANGED: {
+                auto position = reinterpret_cast<RECT*>(lParam);
+                SetWindowPos(window, nullptr, position->left, position->top, position->right - position->left,
+                    position->bottom - position->top, SWP_NOZORDER | SWP_NOACTIVATE);
+                LayoutDemoControls(*view);
+                return 0;
+            }
+            case WM_CLOSE: return 0;
+            case WM_DESTROY:
+                if (view->demoFont) DeleteObject(view->demoFont);
+                view->demoFont = nullptr;
+                view->demoControls = nullptr;
+                return 0;
+        }
+    } catch (const std::exception& error) {
+        MessageBoxW(window, Wide(error.what()).c_str(), Product, MB_OK | MB_ICONERROR);
+        if (message == WM_CREATE) return -1;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+static void OpenDemoControls(View& view) {
+    const auto instance = GetModuleHandleW(nullptr);
+    auto className = std::wstring(WindowClass) + L".DemoControls";
+    WNDCLASSW registration{};
+    registration.lpfnWndProc = DemoControlsProcedure;
+    registration.hInstance = instance;
+    registration.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    registration.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    registration.lpszClassName = className.c_str();
+    Check(RegisterClassW(&registration) != 0, "RegisterDemoControls");
+    constexpr DWORD style = WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN;
+    constexpr DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT;
+    RECT bounds{0, 0, Scale(view, 348), Scale(view, 101)};
+    AdjustWindowRectExForDpi(&bounds, style, FALSE, exStyle, static_cast<UINT>(view.dpi));
+    POINT origin{Scale(view, 8), Scale(view, 8)};
+    ClientToScreen(view.host, &origin);
+    auto controls = CreateWindowExW(exStyle, className.c_str(), BuiltInText("Installer_DemoNavigation").c_str(), style,
+        origin.x, origin.y, bounds.right - bounds.left, bounds.bottom - bounds.top, view.host, nullptr, instance, &view);
+    Check(controls != nullptr, "CreateDemoControls");
+    ShowWindow(controls, SW_SHOWNOACTIVATE);
+}
+#else
 static void Begin(View& view) {
     view.options.cancellation = std::make_shared<std::atomic_bool>(false);
     auto folder = TemporaryDirectory() / L"setup";
@@ -883,6 +1431,7 @@ static void CancelOperation(View& view) {
     Handle signal(CreateFileW(view.options.cancelFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr));
     Render(view);
 }
+#endif
 static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     auto view = reinterpret_cast<View*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (message == WM_NCCREATE) {
@@ -903,10 +1452,15 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
             case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: {
                 HDC context = reinterpret_cast<HDC>(wParam);
                 HWND control = reinterpret_cast<HWND>(lParam);
-                bool surface = message == WM_CTLCOLOREDIT;
+                bool surface = message == WM_CTLCOLOREDIT || GetPropW(control, L"Setup.Surface");
                 SetBkMode(context, TRANSPARENT);
-                COLORREF foreground = GetDlgCtrlID(control) == Status && view->operation.phase == OperationPhase::Failed ? view->colors.error
-                    : GetPropW(control, L"Setup.SecondaryText") && !view->colors.contrast ? view->colors.muted : view->colors.text;
+                COLORREF foreground = view->colors.text;
+                if ((GetDlgCtrlID(control) == Status && view->operation.phase == OperationPhase::Failed) ||
+                    GetPropW(control, L"Setup.WarningText")) foreground = view->colors.error;
+                else if (!view->colors.contrast) {
+                    if (GetPropW(control, L"Setup.AccentText")) foreground = view->colors.accent;
+                    else if (GetPropW(control, L"Setup.SecondaryText")) foreground = view->colors.muted;
+                }
                 SetTextColor(context, foreground);
                 SetBkColor(context, surface ? view->colors.surface : view->colors.background);
                 return reinterpret_cast<LRESULT>(surface ? view->surface : view->background);
@@ -914,6 +1468,9 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
             case DM_GETDEFID: return view->defaultButton ? MAKELRESULT(view->defaultButton, DC_HASDEFID) : 0;
             case DM_SETDEFID: view->defaultButton = static_cast<int>(wParam); return TRUE;
             case WM_COMMAND: {
+#ifdef SETUP_DEMO
+                if (view->demoNavigation) return 0;
+#endif
                 int id = LOWORD(wParam);
                 if ((id == Information && view->page == Page::Welcome) ||
                     (view->page == Page::Information && (id == Information || id == Cancel))) {
@@ -936,7 +1493,17 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
                     RefreshStartupChoice(*view);
                     return 0;
                 }
-                if (view->page == Page::Directory && id == Directory && HIWORD(wParam) == EN_KILLFOCUS) { try { SavePath(*view, true); } catch (const std::exception& error) { Log(Wide(error.what())); } return 0; }
+                if (view->page == Page::Directory && id == Directory && HIWORD(wParam) == EN_KILLFOCUS) {
+                    try { SavePath(*view, true); }
+                    catch (const std::exception& error) {
+#ifdef SETUP_DEMO
+                        static_cast<void>(error);
+#else
+                        Log(Wide(error.what()));
+#endif
+                    }
+                    return 0;
+                }
                 if (id == Back && IsWindowEnabled(GetDlgItem(window, Back))) {
                     if (view->page == Page::Directory) SavePath(*view, false);
                     if (view->page == Page::Confirm && !view->uninstall && ComponentDetails(*view) == Page::Components)
@@ -950,31 +1517,45 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
                 }
                 if (id == BrowseDirectory) { Browse(*view); return 0; }
                 if (id == KeepData && HIWORD(wParam) == BN_CLICKED) { view->options.keepData = SendMessageW(reinterpret_cast<HWND>(lParam), BM_GETCHECK, 0, 0) == BST_CHECKED; return 0; }
+                if (id == PostAction && HIWORD(wParam) == BN_CLICKED && IsWindowEnabled(reinterpret_cast<HWND>(lParam))) {
+                    view->options.postAction = SendMessageW(reinterpret_cast<HWND>(lParam), BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    view->choices.postAction = view->options.postAction;
+                    return 0;
+                }
                 if (id == Startup && HIWORD(wParam) == BN_CLICKED && view->startup && StartupMode != StartupPolicy::Required) {
                     view->options.startup = SendMessageW(view->startup, BM_GETCHECK, 0, 0) == BST_CHECKED;
                     view->choices.startup = view->options.startup;
                     return 0;
                 }
+#ifndef SETUP_DEMO
                 if (id == OpenDirectory) { ShellExecuteW(window, L"open", view->options.root.c_str(), nullptr, nullptr, SW_SHOWNORMAL); DestroyWindow(window); return 0; }
                 if (id == OpenApplication) { auto path = fs::path(view->options.root) / MainExecutable; ShellExecuteW(window, L"open", path.c_str(), nullptr, view->options.root.c_str(), SW_SHOWNORMAL); DestroyWindow(window); return 0; }
+#endif
                 if (id != Action && !(AllowExtract && !view->uninstall && id == Extract)) return 0;
                 if (!IsWindowEnabled(GetDlgItem(window, id))) return 0;
                 if (view->page == Page::Welcome) {
                     if (view->uninstall) view->page = Page::Confirm;
                     else {
                         view->options = view->choices;
+#ifdef SETUP_DEMO
+                        view->options.extract = id == Extract;
+                        view->options.update = !view->options.extract && DemoIsUpdate(view->demoMode);
+#else
                         if (id == Extract) { view->options.extract = true; view->options.update = false; }
                         else view->installed = SelectInstallation(view->options);
+#endif
                         view->page = view->eula ? Page::Eula : InstallDetails(*view);
                     }
                     Render(*view);
                 }
                 else if (view->page == Page::Eula || view->page == Page::Custom) {
+#ifndef SETUP_DEMO
                     const auto& page = view->page == Page::Eula ? *view->eula : *view->custom;
                     UpdatePageNavigation(*view, page);
                     auto context = PageContext(*view);
                     if (!IsWindowEnabled(context.nextButton)) return 0;
                     if (page.onContinue) page.onContinue(context);
+#endif
                     view->page = view->page == Page::Eula ? InstallDetails(*view) : Page::Final;
                     Render(*view);
                 }
@@ -994,6 +1575,11 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
                 else if (view->page == Page::Result) { view->page = Page::Custom; Render(*view); }
                 return 0;
             }
+#ifdef SETUP_DEMO
+            case WM_TIMER:
+                if (view->demoTimer && wParam == view->demoTimer) AdvanceDemoOperation(*view);
+                return 0;
+#else
             case WM_APP + 1: {
                 std::unique_ptr<Result> result(reinterpret_cast<Result*>(lParam));
                 if (!view->operation.Pending()) return 0;
@@ -1002,7 +1588,7 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
                 if (view->operation.phase == OperationPhase::Cancelled) { DestroyWindow(window); return 0; }
                 view->result = view->operation.phase == OperationPhase::Succeeded ? 0 : 1;
                 view->failureReason = std::move(result->reason);
-                bool showCustom = view->result == 0 && !view->uninstall && view->custom && (!view->options.extract || ShowCustomAfterExtract);
+                bool showCustom = view->result == 0 && HasCustomResultPage(*view);
                 view->page = showCustom ? Page::Result : Page::Final;
                 Render(*view);
                 return 0;
@@ -1026,11 +1612,20 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
                 catch (...) { FinishLockPage(*view, LockDecision::Cancel); throw; }
                 return 0;
             }
+#endif
             case WM_SETTINGCHANGE: case WM_THEMECHANGED:
+#ifdef SETUP_DEMO
+                if (!view->demoNavigation && view->page == Page::Directory) SavePath(*view, false);
+#else
                 if (view->page == Page::Directory) SavePath(*view, false);
+#endif
                 Appearance(*view); Render(*view); return 0;
             case WM_DPICHANGED: {
+#ifdef SETUP_DEMO
+                if (!view->demoNavigation && view->page == Page::Directory) SavePath(*view, false);
+#else
                 if (view->page == Page::Directory) SavePath(*view, false);
+#endif
                 ClearControls(*view);
                 view->dpi = HIWORD(wParam);
                 Fonts(*view);
@@ -1039,13 +1634,22 @@ static LRESULT CALLBACK Dispatch(HWND window, UINT message, WPARAM wParam, LPARA
                 Render(*view);
                 return 0;
             }
+#ifdef SETUP_DEMO
+            case WM_CLOSE: StopDemoTimer(*view); DestroyWindow(window); return 0;
+#else
             case WM_CLOSE: CancelOperation(*view); return 0;
+#endif
             case WM_DESTROY: PostQuitMessage(0); return 0;
         }
     } catch (const std::exception& error) {
+#ifdef SETUP_DEMO
+        MessageBoxW(window, Wide(error.what()).c_str(), Product, MB_OK | MB_ICONERROR);
+        if (message == WM_CREATE) return -1;
+#else
         Log(Wide(error.what()));
         auto failure = Text(view->page == Page::Directory ? "Installer_InvalidDirectory" : "Installer_Failed");
         if (!failure.empty()) MessageBoxW(window, failure.c_str(), Product, MB_OK | MB_ICONERROR);
+#endif
     }
     return DefWindowProcW(window, message, wParam, lParam);
 }
@@ -1077,13 +1681,39 @@ static void RunWindow(View& view) {
     HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, registration.lpszClassName, caption.c_str(), style, (GetSystemMetrics(SM_CXSCREEN) - width) / 2, (GetSystemMetrics(SM_CYSCREEN) - height) / 2, width, height, nullptr, nullptr, registration.hInstance, &view);
     Check(window != nullptr, "CreateInstallerWindow");
     ShowWindow(window, SW_SHOW);
+#ifdef SETUP_DEMO
+    OpenDemoControls(view);
+#endif
     MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) if (!IsDialogMessageW(window, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+#ifdef SETUP_DEMO
+        const auto dialog = IsChild(view.demoControls, message.hwnd) || message.hwnd == view.demoControls ? view.demoControls : window;
+#else
+        const auto dialog = window;
+#endif
+        if (!IsDialogMessageW(dialog, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
+    }
     ClearControls(view);
     for (HFONT font : {view.font, view.titleFont, view.metadataFont, view.emphasisFont}) if (font) DeleteObject(font);
     if (view.icon) DestroyIcon(view.icon);
     DeleteObject(view.background); DeleteObject(view.surface);
 }
+#ifdef SETUP_DEMO
+int DemoWindow(const InstallerPage* eula, const InstallerPage* custom, InstallerHomeDraw drawHome) {
+    View view;
+    view.eula = eula;
+    view.custom = custom;
+    view.drawHome = drawHome;
+    view.demoDefaults.root = DefaultInstallDirectory();
+    view.demoDefaults.owner = Sid();
+    view.demoDefaults.dataTargets = std::make_shared<const std::vector<DataTarget>>(UninstallDataTargets(view.demoDefaults));
+    view.choices = view.demoDefaults;
+    SetDemoMode(view, DemoMode::Install);
+    ApplyDemoScene(view);
+    RunWindow(view);
+    return 0;
+}
+#else
 LockDecision ShowLockPage(const LockReport& report, bool uninstall) {
     View view;
     view.uninstall = uninstall;
@@ -1102,4 +1732,5 @@ int Window(Options options, const std::function<void(const Options&)>& execute, 
     RunWindow(view);
     return view.result;
 }
+#endif
 }
