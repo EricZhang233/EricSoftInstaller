@@ -79,7 +79,7 @@ The installer engine's release version is `esi::Version`. Release tags use `v<ve
 
 | Mode | Default directory with the mode alone | Registration and shortcuts |
 | --- | --- | --- |
-| `{AppData}` | `%LocalAppData%\Programs\<app directory name>` | Current user's `HKCU`, desktop, and Start menu |
+| `{AppData}` | `%LocalAppData%\<app directory name>` | Current user's `HKCU`, desktop, and Start menu |
 | `{UserPrograms}` | `%LocalAppData%\Programs\<app directory name>` | Current user's `HKCU`, desktop, and Start menu |
 | `{ProgramFiles}` | Target architecture's `Program Files\<app directory name>` | `HKLM`, public desktop, and common Start menu |
 
@@ -90,10 +90,10 @@ Build-time path placeholders include `{publisher}`, `{productName}` (or `{produc
 Placeholders work in files, directories, registry locations, payload matching patterns, and paths in command arguments. `excludedPayloadPatterns` matches placeholder values literally, including characters such as square brackets in a publisher name. Use double quotes around paths with spaces inside a single-string command. WinGet's installer input and manifest output also support these placeholders. The update manifest script accepts `-Config` for full product metadata.
 
 ```yaml
-defaultInstallSubdirectory: '{UserPrograms}\{publisher}\{productName}'
+defaultInstallSubdirectory: '{AppData}\{publisher}\{productName}'
 ```
 
-With the sample configuration, this selects `%LocalAppData%\Programs\Example Software\Sample App`.
+With the sample configuration, this selects `%LocalAppData%\Example Software\Sample App`.
 
 Machine-wide installations default to Program Files and can use a custom directory or another volume. Registered upgrades, repairs, and uninstalls use the registered directory. Update packages must keep the product ID, main executable filename, and installation scope. Machine-wide install, upgrade, and uninstall require administrator rights. A silent run can still show UAC. [Windows installation context](https://learn.microsoft.com/en-us/windows/win32/msi/installation-context)
 
@@ -102,14 +102,14 @@ Machine-wide installations default to Program Files and can use a custom directo
 
 The uninstaller cleans `dataLocations` when the user clears **Keep data** on the confirmation page or passes `--remove-data`. A directory entry includes its contents. A file entry identifies one file. Registry paths must be application-specific keys under `HKCU\Software` or `HKLM\Software`, and `value` limits removal to a single value. Filesystem entries support `%ProgramData%`, `%LocalAppData%`, and `%AppData%`. User paths and `HKCU` resolve for the user who started the operation. Use `view: 32` or `view: 64` to select a registry view. The default is the uninstaller's process view.
 
-Use the locations the application actually writes. The example assumes that data and cache files are stored under `%LocalAppData%\Example.SampleApp` and that the `Preferences` registry key contains `RetrySeconds`.
+Use the locations the application actually writes. Data files and directories marked for cleanup must be outside the install directory. The example stores data and cache files under `%LocalAppData%\Example.SampleApp.Data` and uses the `RetrySeconds` value in the `Preferences` registry key.
 
 ```yaml
 dataLocations:
   - type: directory
-    path: '%LocalAppData%\{productId}\data'
+    path: '%LocalAppData%\{productId}.Data\data'
   - type: file
-    path: '%LocalAppData%\{productId}\cache.bin'
+    path: '%LocalAppData%\{productId}.Data\cache.bin'
   - type: registry
     path: 'HKCU\Software\{publisher}\{productName}\Preferences'
     value: 'RetrySeconds'

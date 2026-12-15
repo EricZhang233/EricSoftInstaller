@@ -59,13 +59,13 @@ excludedPayloadPatterns: ['*.pdb', '*.log', '*.bak']
 protectedPaths: []
 
 # ── 安装位置 / Installation location ────────────────────────
-# 仅填 {AppData} 或 {UserPrograms} 时，默认路径是 %LocalAppData%\Programs\<应用目录名>。
-# Use {AppData} or {UserPrograms} alone for %LocalAppData%\Programs\<app directory name>.
-# 带子路径时，{AppData} 从 %LocalAppData% 开始，{UserPrograms} 从 %LocalAppData%\Programs 开始。
-# With a subpath, {AppData} starts at %LocalAppData% and {UserPrograms} at %LocalAppData%\Programs.
+# {AppData} 使用 %LocalAppData%，{UserPrograms} 使用 %LocalAppData%\Programs。
+# {AppData} starts at %LocalAppData%. {UserPrograms} starts at %LocalAppData%\Programs.
+# 仅填模式时，会在相应基路径下使用 installDirectoryName，留空时使用 productId。
+# With a mode alone, Setup uses installDirectoryName under its base path, or productId if the name is empty.
 # {ProgramFiles} 使用对应架构的 Program Files。整机安装需要管理员权限。
 # {ProgramFiles} selects the target architecture's Program Files. Machine-wide installs require administrator rights.
-# defaultInstallSubdirectory: '{UserPrograms}\{publisher}\{productName}'
+# defaultInstallSubdirectory: '{AppData}\{publisher}\{productName}'
 defaultInstallSubdirectory: '{AppData}'
 # 默认和自动补全的应用目录名。仅填单段名称，留空时使用 productId。
 # App directory name for defaults and path completion. Use one path segment. An empty value uses productId.
@@ -163,9 +163,11 @@ uninstallerName: Uninstall.exe
 defaultKeepData: true
 # 可在卸载时清理的数据目录、文件或注册表位置。结果页始终列出程序目录和应用数据位置。
 # Data directories, files or registry entries that the uninstaller may remove. The result always lists program and application data locations.
+# 数据文件和目录应位于安装目录之外。
+# Keep these data files and directories outside the install directory.
 # dataLocations:
-#   - { type: directory, path: '%LocalAppData%\{productId}\data' }
-#   - { type: file, path: '%LocalAppData%\{productId}\cache.bin' }
+#   - { type: directory, path: '%LocalAppData%\{productId}.Data\data' }
+#   - { type: file, path: '%LocalAppData%\{productId}.Data\cache.bin' }
 #   - { type: registry, path: 'HKCU\Software\{productId}\Preferences', value: RetrySeconds }
 dataLocations: []
 # 卸载成功后异步执行的单条命令。目标须在清理后仍然存在，留空禁用。

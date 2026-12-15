@@ -320,10 +320,8 @@ function Read-InstallerConfig([string]$Path) {
     $suffix = Expand-InstallerPath (([string]$Matches[2]).TrimEnd([char[]]@('/', '\'))) $settings
     if ($suffix -and -not (Test-RelativePath $suffix)) { throw "Invalid defaultInstallSubdirectory: $configuredDirectory" }
     $machineInstall = $base -eq 'ProgramFiles'
-    $settings['defaultInstallSubdirectory'] = if ($suffix) {
-        if ($base -eq 'UserPrograms') { 'Programs/' + $suffix } else { $suffix }
-    } elseif ($machineInstall) { $settings.installDirectoryName }
-    else { 'Programs/' + $settings.installDirectoryName }
+    $directory = if ($suffix) { $suffix } else { $settings.installDirectoryName }
+    $settings['defaultInstallSubdirectory'] = if ($base -eq 'UserPrograms') { 'Programs/' + $directory } else { $directory }
     $defaults = @{
         tempSubdirectory = 'EricSoftInstaller/' + $settings.productId
         startupValueName = $settings.productId

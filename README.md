@@ -79,7 +79,7 @@ ESI 的发行版本由 `esi::Version` 管理。发行标签使用 `v<版本>`，
 
 | 模式 | 只写模式时的默认目录 | 登记和快捷方式 |
 | --- | --- | --- |
-| `{AppData}` | `%LocalAppData%\Programs\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
+| `{AppData}` | `%LocalAppData%\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
 | `{UserPrograms}` | `%LocalAppData%\Programs\<应用目录名>` | 当前用户的 `HKCU`、桌面和开始菜单 |
 | `{ProgramFiles}` | 对应架构的 `Program Files\<应用目录名>` | `HKLM`、公共桌面和公共开始菜单 |
 
@@ -90,10 +90,10 @@ ESI 的发行版本由 `esi::Version` 管理。发行标签使用 `v<版本>`，
 文件、目录、注册表位置、载荷路径匹配规则和命令参数中的路径均可使用占位符。`excludedPayloadPatterns` 会把属性值按字面匹配，例如发布者名称里的方括号会按原字符匹配。单字符串的命令参数中，含空格的路径须用双引号包住。WinGet 清单脚本的安装包输入和清单输出路径也支持这些占位符。更新清单发布脚本可传 `-Config` 读取完整的产品属性。
 
 ```yaml
-defaultInstallSubdirectory: '{UserPrograms}\{publisher}\{productName}'
+defaultInstallSubdirectory: '{AppData}\{publisher}\{productName}'
 ```
 
-将这行加入前面的示例配置后，默认安装位置为 `%LocalAppData%\Programs\Example Software\Sample App`。
+将这行加入前面的示例配置后，默认安装位置为 `%LocalAppData%\Example Software\Sample App`。
 
 整机安装默认使用 Program Files，用户可选择其他卷或自定义目录。已登记的升级、修复和卸载沿用登记目录。更新包应沿用同一 `productId`、主程序文件名及安装范围。整机安装、升级和卸载需要管理员权限，静默调用也可能触发 UAC。 [Windows 安装上下文](https://learn.microsoft.com/en-us/windows/win32/msi/installation-context)
 
@@ -102,14 +102,14 @@ defaultInstallSubdirectory: '{UserPrograms}\{publisher}\{productName}'
 
 在确认页取消勾选「保留数据」或传入 `--remove-data` 时，卸载器会清理 `dataLocations`。目录项连同其内容一起清理，文件项删除指定文件。注册表路径须位于 `HKCU\Software` 或 `HKLM\Software` 下的应用专用键，可用 `value` 仅删除某个值。文件路径支持 `%ProgramData%`、`%LocalAppData%` 和 `%AppData%`，其中用户路径与 `HKCU` 按发起操作的用户解析。注册表可用 `view: 32` 或 `view: 64` 选择视图，省略时使用卸载器进程的默认视图。
 
-按应用实际写入的位置填写。以下配置假定示例应用将数据和缓存保存在 `%LocalAppData%\Example.SampleApp`，并在 `Preferences` 键下写入 `RetrySeconds`。
+按应用实际写入的位置填写。待清理的文件和目录须位于安装目录之外。以下配置假定示例应用将数据和缓存保存在 `%LocalAppData%\Example.SampleApp.Data`，并在 `Preferences` 键下写入 `RetrySeconds`。
 
 ```yaml
 dataLocations:
   - type: directory
-    path: '%LocalAppData%\{productId}\data'
+    path: '%LocalAppData%\{productId}.Data\data'
   - type: file
-    path: '%LocalAppData%\{productId}\cache.bin'
+    path: '%LocalAppData%\{productId}.Data\cache.bin'
   - type: registry
     path: 'HKCU\Software\{publisher}\{productName}\Preferences'
     value: 'RetrySeconds'
