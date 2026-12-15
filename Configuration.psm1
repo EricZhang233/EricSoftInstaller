@@ -560,7 +560,7 @@ function Read-InstallerConfig([string]$Path) {
     }
     $icon = Resolve-InstallerAsset $settings.icon $file.DirectoryName '.ico'
     $dataLocations = @(if ($settings.Contains('dataLocations')) { Read-DataLocations $settings['dataLocations'] $settings })
-    $home = Resolve-InstallerAsset $settings.homeFile $file.DirectoryName '.cpp'
+    $homePage = Resolve-InstallerAsset $settings.homeFile $file.DirectoryName '.cpp'
     $eula = Resolve-InstallerAsset $settings.eulaFile $file.DirectoryName '.cpp'
     $custom = Resolve-InstallerAsset $settings.customFile $file.DirectoryName '.cpp'
     $engineVersionFile = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'esi-version.cpp') -ErrorAction Stop
@@ -575,7 +575,7 @@ function Read-InstallerConfig([string]$Path) {
         HasConfiguredInstallDirectory = $hasConfiguredDirectory
         Icon = if ($icon) { $icon.FullName }
         DataLocations = $dataLocations
-        HomeFile = if ($home -and $home.Length) { $home.FullName }
+        HomeFile = if ($homePage -and $homePage.Length) { $homePage.FullName }
         EulaFile = if ($eula -and $eula.Length) { $eula.FullName }
         CustomFile = if ($custom -and $custom.Length) { $custom.FullName }
         MachineInstall = $machineInstall
