@@ -178,13 +178,13 @@ postUninstallCommand: ''
 postUninstallMode: required
 
 # ── 图标与可选页面 / Icons and optional pages ───────────────
-# 图标和页面源码路径以本配置所在目录为基准。
-# Resolve icon and page source paths relative to this file.
+# 图标和页面源码路径以本配置所在目录为基准，支持 ../ 上级目录。
+# Resolve icon and page source paths relative to this file, including ../ paths.
 # Setup、卸载器和 Demo 共用的 ICO。未提供有效文件时，优先嵌入 Windows Installer（msiexec.exe）的图标组。
 # ICO shared by Setup, the uninstaller and Demo. Without a valid ICO, the build prefers the Windows Installer (msiexec.exe) icon group.
 icon: ''
-# 是否在 Setup 首页标题右侧显示图标。
-# Show the icon next to the heading on the Setup welcome page.
+# 是否在 Setup 和卸载器各页面显示内容区图标（Information 页面除外）。
+# Show the content-area icon on Setup and uninstaller pages, except Information.
 showHomeIcon: true
 # 页面源码包含 InstallerPage.h。Demo 调用绘制和标题回调，模拟「下一步」的启用状态。
 # Page sources include InstallerPage.h. Demo calls the drawing and title callbacks and simulates the Next button state.

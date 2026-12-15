@@ -202,7 +202,7 @@ Setup 按数字逐段比较应用版本和 Windows 登记的版本。三段版�
 
 `homeFile` 包含 [InstallerPage.h](native/setup/InstallerPage.h)，并定义 `void setup::DrawHomePage(const setup::InstallerHomeContext&)`。在 `context.content` 中创建 Win32 控件，可读取 `context.dpi` 调整尺寸，并使用 `context.font`。标题、版本和底部操作由安装器绘制，首页只需要绘制回调。留空时显示原有的欢迎或已安装提示。
 
-`showHomeIcon` 默认开启。设为 `false` 时隐藏 Setup 首页标题右侧的 ICO，`icon` 仍作为 EXE 和窗口图标使用。Setup、卸载器和 Demo 共用 `icon`。留空、缺失或格式无效时，优先嵌入 Windows Installer（`msiexec.exe`）的完整图标资源组，保留系统提供的尺寸和色深。
+`showHomeIcon` 默认开启，在 Setup 和卸载器的页面内容区显示图标（Information 页面除外）。设为 `false` 时全局隐藏内容区图标，`icon` 仍作为 EXE 和窗口图标使用。Setup、卸载器和 Demo 共用 `icon`。留空、缺失或格式无效时，优先嵌入 Windows Installer（`msiexec.exe`）的完整图标资源组，保留系统提供的尺寸和色深。
 
 ### EULA 和 Custom
 

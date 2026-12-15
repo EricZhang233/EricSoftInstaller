@@ -1052,7 +1052,7 @@ static void Paint(View& view) {
     HBITMAP bitmap = CreateCompatibleBitmap(output, client.right, client.bottom);
     HGDIOBJ old = SelectObject(memory, bitmap);
     FillRect(memory, &client, view.background);
-    if (view.icon && view.page != Page::Information && (ShowHomeIcon || view.page != Page::Welcome || view.uninstall))
+    if (view.icon && ShowHomeIcon && view.page != Page::Information)
         DrawIconEx(memory, Scale(view, 484), Scale(view, 16), view.icon, Scale(view, 56), Scale(view, 56), 0, nullptr, DI_NORMAL);
     if (IsVersionConfirmation(view)) {
         auto outline = CreatePen(PS_SOLID, Scale(view, 1), view.colors.border);

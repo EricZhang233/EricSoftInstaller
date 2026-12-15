@@ -132,6 +132,17 @@ function Test-RelativePath($Path) {
     return $true
 }
 
+function Test-InstallerAssetPath($Path) {
+    if ($Path -isnot [string] -or [string]::IsNullOrWhiteSpace($Path) -or [IO.Path]::IsPathRooted($Path)) {
+        return $false
+    }
+    foreach ($part in ($Path -split '[/\\]')) {
+        if ($part -in '.', '..') { continue }
+        if (-not (Test-PathPart $part)) { return $false }
+    }
+    return $true
+}
+
 function Test-PayloadExecutable($Name) {
     return ((Test-PathPart $Name) -and $Name -like '*.exe' -and $Name -notmatch '^\.(?:_|migration-)')
 }
@@ -204,8 +215,9 @@ function Read-InstallerYaml([string]$Path) {
 }
 
 function Resolve-InstallerAsset($Path, [string]$Directory, [string[]]$Extensions) {
-    if (Test-RelativePath $Path) {
-        $candidate = Get-Item -LiteralPath (Join-Path $Directory $Path) -ErrorAction SilentlyContinue
+    if (Test-InstallerAssetPath $Path) {
+        $candidatePath = [IO.Path]::GetFullPath((Join-Path $Directory $Path))
+        $candidate = Get-Item -LiteralPath $candidatePath -ErrorAction SilentlyContinue
         if ($candidate -is [IO.FileInfo] -and $candidate.Extension -in $Extensions) { return $candidate }
     }
 }

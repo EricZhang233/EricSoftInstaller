@@ -202,7 +202,7 @@ Each `prerequisites` entry requires `name` and a `registryKey` under `HKLM\Softw
 
 For `homeFile`, include `InstallerPage.h` and define `void setup::DrawHomePage(const setup::InstallerHomeContext&)`. Create Win32 controls inside `context.content`. Use `context.dpi` for scaling and `context.font` for text. Setup draws the heading, version, and bottom actions. An empty `homeFile` shows the built-in welcome or installed-product text. [Page interface](../../native/setup/InstallerPage.h)
 
-`showHomeIcon` is on by default. Set it to `false` to hide the icon next to Setup's welcome heading while continuing to use the icon in the EXE and window. Setup, the uninstaller, and Demo share `icon`. Without a valid ICO, the build prefers the full Windows Installer (`msiexec.exe`) icon group and retains its source sizes and color depths.
+`showHomeIcon` is on by default and shows the icon in Setup and uninstaller page content areas, except on the Information page. Set it to `false` to hide content-area icons globally; the icon is still used for the EXE and window. Setup, the uninstaller, and Demo share `icon`. Without a valid ICO, the build prefers the full Windows Installer (`msiexec.exe`) icon group and retains its source sizes and color depths.
 
 ### EULA and Custom pages
 
