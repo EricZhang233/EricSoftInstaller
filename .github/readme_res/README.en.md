@@ -2,7 +2,7 @@
 
 # EricSoftInstaller
 
-EricSoftInstaller packages Windows applications as a single Setup EXE from one YAML configuration. It supports graphical and silent installation, in-place upgrades, repair, and uninstall. A full installation registers the application with Windows and installs its uninstaller. The package can also offer an extract-only mode.
+EricSoft developed EricSoftInstaller to package Windows applications as a single Setup EXE from one YAML configuration. It supports graphical and silent installation, in-place upgrades, repair, and uninstall. A full installation registers the application with Windows and installs its uninstaller. The package can also offer an extract-only mode.
 
 The installer uses native C++ and Win32 with a WinUI 3-style interface. It runs on Windows components without a separate WPF, .NET, Windows App SDK, or VC++ Redistributable installation. The host project determines the requirements of the application payload.
 

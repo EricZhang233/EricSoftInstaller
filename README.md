@@ -2,7 +2,7 @@
 
 # EricSoftInstaller
 
-EricSoftInstaller 用一份 YAML 配置把 Windows 应用打包成单个 Setup EXE，支持图形和静默安装、原地升级、修复及卸载。完整安装会登记到 Windows 的已安装应用列表，并部署配套卸载器。安装包也可以开启只解压模式。
+EricSoftInstaller 由 EricSoft 开发。它用一份 YAML 配置把 Windows 应用打包成单个 Setup EXE，支持图形和静默安装、原地升级、修复及卸载。完整安装会登记到 Windows 的已安装应用列表，并部署配套卸载器。安装包也可以开启只解压模式。
 
 安装器采用原生 C++ / Win32 实现，提供 WinUI 3 风格界面。安装器本体使用 Windows 自带组件，运行时无需额外预装 WPF、.NET、Windows App SDK 或 VC++ Redistributable。应用载荷的运行要求由宿主项目决定。
 
