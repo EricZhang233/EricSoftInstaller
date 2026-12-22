@@ -42,7 +42,7 @@ pwsh -NoProfile -File .\installer\build-setup.ps1 -Config .\installer\installer.
 
 正式构建会检查主程序、`companionExecutables` 和 `requiredPayloadFiles` 是否存在。载荷命中 `excludedPayloadPatterns` 时构建失败，可先在应用的打包步骤清理匹配项。载荷上限为 100,000 个 ZIP 条目、单文件 4 GiB、解压后总计 8 GiB。
 
-Setup 使用 Windows 压缩 API 解包。构建脚本会校验 YamlDotNet 依赖包的摘要。离线构建时，将 `yamldotnet.18.1.0.nupkg` 放在 NuGet 缓存下的 `yamldotnet\18.1.0\` 中。缓存根目录取 `$env:NUGET_PACKAGES`，默认是用户目录下的 `.nuget\packages\`。YamlDotNet 只在构建时解析配置。[YamlDotNet 18.1.0](https://www.nuget.org/packages/YamlDotNet/18.1.0)
+Setup 使用 Windows 压缩 API 解包。构建脚本会校验 YamlDotNet 依赖包的摘要。离线构建时，将 `yamldotnet.18.1.2.nupkg` 放在 NuGet 缓存下的 `yamldotnet\18.1.2\` 中。缓存根目录取 `$env:NUGET_PACKAGES`，默认是用户目录下的 `.nuget\packages\`。YamlDotNet 只在构建时解析配置。[YamlDotNet 18.1.2](https://www.nuget.org/packages/YamlDotNet/18.1.2)
 
 构建签名需要 Windows SDK 的 SignTool 和可访问的证书私钥。构建会把签名证书的 SHA-256 指纹加入安装器的信任列表。用 `trustedPublisherSha256` 指定额外的证书时，每项填写 64 个十六进制字符。Setup 请求自动提权前会检查签名和证书指纹。测试未签名的整机安装包时，从已提升权限的终端启动。
 
@@ -240,11 +240,15 @@ Start-Process -FilePath $setupPath -ArgumentList @(
 
 静默升级采用 `close` 或 `force` 时，Setup 会请求安装目录中的主程序退出，并等待配置的辅助程序结束。主程序可以实现 `shutdownPipeName` 和 `shutdownPipeCommand` 对应的管道协议，接收 UTF-8 关停命令。Setup 也会向主窗口发送关闭请求。
 
+`shutdownPipeName` 可写为 `MyApp.Stop.{pid}`。Setup 会将 `{pid}` 替换为目标进程 ID，并在发送命令前核对管道服务端的进程 ID。固定管道名仍然有效。
+
 `Update.ps1` 可为已签名的 Setup 生成 JSON 更新清单和分离的 `.p7s` 签名。消费端始终验证清单签名和产品标识，传入 `-Apply` 且找到新版时才下载 Setup、校验其签名、版本和 SHA-256，并执行升级。`New-WinGetManifest.ps1` 用发布者、Setup 版本、HTTPS 下载地址及应用自己的许可证生成单文件 WinGet 清单。
 
 ## 卸载
 
 在 Windows 的已安装应用列表启动卸载，也可直接运行安装目录内的 `uninstallerName`（默认 `Uninstall.exe`）。直接发起静默卸载时，选择 `--keep-data` 或 `--remove-data`。`defaultKeepData` 控制图形卸载选项的初始值，也用于登记给 Windows 的静默卸载命令。
+
+`cleanupAppUserModelId` 默认关闭。启用后，即使保留用户设置，卸载提交后也会清理当前用户的应用标识注册项。仅当该项没有子项，且仅有的 `DisplayName` 和 `IconUri` 分别匹配产品名与安装的主程序路径时才会删除。
 
 配置多条 `dataLocations` 时，确认页和结果页都从「应用数据位置」标题下一行列出全部位置。卸载结果同时显示程序目录和应用数据位置，保留或删除数据时均显示两项。空列表显示「未配置」。
 

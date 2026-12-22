@@ -163,7 +163,7 @@ function Get-PathParts([string]$RelativePath) {
 
 function Import-InstallerYaml {
     if ('YamlDotNet.Serialization.DeserializerBuilder' -as [type]) { return }
-    $version = '18.1.0'
+    $version = '18.1.2'
     $cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else {
         Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nuget/packages'
     }
@@ -175,7 +175,7 @@ function Import-InstallerYaml {
             $package = $temporary
             Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/yamldotnet/$version/yamldotnet.$version.nupkg" -OutFile $package -TimeoutSec 60
         }
-        if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne '59FFE65ADE67AD9D886267F877B634A450363CB81B94E19DB9CA4C36461416F6') {
+        if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne '96EAEBF79675B8A13E6C4ADD85E1FA1E327ADAE950ACEEDCC008FD46D70D33CF') {
             throw 'YamlDotNet package integrity check failed.'
         }
         $zip = [IO.Compression.ZipFile]::OpenRead($package)
@@ -356,6 +356,7 @@ function Read-InstallerConfig([string]$Path) {
         startupExecutable = ''
         startupArguments = @()
         defaultKeepData = $true
+        cleanupAppUserModelId = $false
         showHomeIcon = $true
         showCustomAfterExtract = $false
         companionExecutables = @()
@@ -376,7 +377,7 @@ function Read-InstallerConfig([string]$Path) {
         if (-not (Test-PathPart $settings[$name])) { $settings[$name] = $defaults[$name] }
     }
     if (-not (Test-RelativePath $settings.tempSubdirectory)) { $settings.tempSubdirectory = $defaults.tempSubdirectory }
-    foreach ($name in @('defaultDesktopShortcut', 'defaultStartMenuShortcut', 'defaultKeepData', 'appendInstallDirectoryName', 'allowExtract', 'allowSameVersion', 'allowDowngrade', 'showHomeIcon', 'showCustomAfterExtract')) {
+    foreach ($name in @('defaultDesktopShortcut', 'defaultStartMenuShortcut', 'defaultKeepData', 'cleanupAppUserModelId', 'appendInstallDirectoryName', 'allowExtract', 'allowSameVersion', 'allowDowngrade', 'showHomeIcon', 'showCustomAfterExtract')) {
         if ($settings[$name] -isnot [bool]) { $settings[$name] = $defaults[$name] }
     }
     if ($settings.trustedPublisherSha256 -isnot [Collections.IList] -or
@@ -797,7 +798,7 @@ function Write-NativeProfile($Configuration, [string]$Destination) {
     $explicitDirectory = $Configuration.HasConfiguredInstallDirectory.ToString().ToLowerInvariant()
     $lines.Add("inline constexpr bool HasConfiguredInstallDirectory = $explicitDirectory;")
     $lines.Add("inline constexpr auto ShutdownPipeCommand = $(Quote-Cpp $settings.shutdownPipeCommand);")
-    foreach ($field in @('DefaultDesktopShortcut', 'DefaultStartMenuShortcut', 'DefaultKeepData', 'AppendInstallDirectoryName', 'AllowExtract', 'AllowSameVersion', 'AllowDowngrade', 'ShowHomeIcon', 'ShowCustomAfterExtract')) {
+    foreach ($field in @('DefaultDesktopShortcut', 'DefaultStartMenuShortcut', 'DefaultKeepData', 'CleanupAppUserModelId', 'AppendInstallDirectoryName', 'AllowExtract', 'AllowSameVersion', 'AllowDowngrade', 'ShowHomeIcon', 'ShowCustomAfterExtract')) {
         $key = $field.Substring(0, 1).ToLowerInvariant() + $field.Substring(1)
         $value = $settings[$key].ToString().ToLowerInvariant()
         $lines.Add("inline constexpr bool $field = $value;")

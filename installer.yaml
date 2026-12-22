@@ -101,6 +101,8 @@ postInstallMode: required
 companionExecutables: []
 # 主程序的可选关停管道名。仅填名称，省略 \\.\pipe\ 前缀。留空时使用窗口关闭消息。
 # Optional main application shutdown pipe name. Omit the \\.\pipe\ prefix. An empty value uses the window close message.
+# {pid} 会替换为目标进程 ID，例如 MyApp.Stop.{pid}。
+# Use {pid} for the target process ID, for example MyApp.Stop.{pid}.
 shutdownPipeName: ''
 # 发往关停管道的 UTF-8 字符串，发送时不附带换行。
 # UTF-8 command sent to the shutdown pipe without a trailing newline.
@@ -161,6 +163,9 @@ uninstallerName: Uninstall.exe
 # 图形卸载和 Windows 登记的静默卸载命令默认保留数据。直接静默调用须传 --keep-data 或 --remove-data。
 # Default data-retention choice for the UI and Windows-registered silent command. Direct silent calls require --keep-data or --remove-data.
 defaultKeepData: true
+# 即使保留设置，也清除当前用户下与本次安装匹配的 AppUserModelId 注册项。
+# Remove the matching current-user AppUserModelId registration even when retaining settings.
+cleanupAppUserModelId: false
 # 可在卸载时清理的数据目录、文件或注册表位置。结果页始终列出程序目录和应用数据位置。
 # Data directories, files or registry entries that the uninstaller may remove. The result always lists program and application data locations.
 # 数据文件和目录应位于安装目录之外。

@@ -42,7 +42,7 @@ Relative build arguments are resolved from the working directory. `-PayloadPath`
 
 Setup builds check that the main executable, `companionExecutables`, and `requiredPayloadFiles` exist. A match in `excludedPayloadPatterns` stops the build. Remove matching files during the host's packaging step. Payload limits are 100,000 ZIP entries, 4 GiB per file, and 8 GiB total after extraction.
 
-Setup extracts payloads with the Windows Compression API. The build script checks the digest of its YamlDotNet dependency. For offline builds, place `yamldotnet.18.1.0.nupkg` in `yamldotnet\18.1.0` under the NuGet cache. The cache root comes from `$env:NUGET_PACKAGES` and defaults to `.nuget\packages` in the user's profile. YamlDotNet parses configuration at build time. [YamlDotNet 18.1.0](https://www.nuget.org/packages/YamlDotNet/18.1.0)
+Setup extracts payloads with the Windows Compression API. The build script checks the digest of its YamlDotNet dependency. For offline builds, place `yamldotnet.18.1.2.nupkg` in `yamldotnet\18.1.2` under the NuGet cache. The cache root comes from `$env:NUGET_PACKAGES` and defaults to `.nuget\packages` in the user's profile. YamlDotNet parses configuration at build time. [YamlDotNet 18.1.2](https://www.nuget.org/packages/YamlDotNet/18.1.2)
 
 Signing requires the Windows SDK's SignTool and access to the certificate's private key. The signing certificate's SHA-256 fingerprint is added to the installer's trust list. Supply 64 hexadecimal characters for each additional fingerprint in `trustedPublisherSha256`. Setup checks the signature and certificate fingerprint before requesting elevation. Run an unsigned machine-wide test build from an already elevated terminal.
 
@@ -240,11 +240,15 @@ Start-Process -FilePath $setupPath -ArgumentList @(
 
 A silent upgrade with `close` or `force` requests the main application to exit and waits for configured companion processes. The main application can implement the pipe named by `shutdownPipeName` and read the UTF-8 command in `shutdownPipeCommand`. Setup also sends a close request to the main window.
 
+Set `shutdownPipeName` to `MyApp.Stop.{pid}` for a separate pipe per process. Setup substitutes the target process ID and verifies the pipe server process ID before sending the command. Fixed names still work.
+
 `Update.ps1` generates a JSON update manifest and detached `.p7s` signature for a signed Setup. Consumers verify the manifest signature and product ID. If `-Apply` is supplied and a newer release is found, the script downloads Setup, checks its signature, version, and SHA-256, then runs the upgrade. `New-WinGetManifest.ps1` creates a single-file WinGet manifest from the publisher, Setup version, HTTPS download URL, and the application's license.
 
 ## Uninstall
 
 Start uninstall from Windows Installed apps or run `uninstallerName` in the installation directory. The default is `Uninstall.exe`. A direct silent invocation requires `--keep-data` or `--remove-data`. `defaultKeepData` sets the initial GUI choice and the choice registered in the Windows silent uninstall command.
+
+`cleanupAppUserModelId` defaults to false. When enabled, uninstall removes the current user’s application identity after commit even if settings are retained. The key must have no subkeys and exactly two values, `DisplayName` matching the product and `IconUri` matching the installed executable path.
 
 If `dataLocations` contains multiple entries, the confirmation and result pages list them on separate lines below **Application data locations**. The result displays the program directory and application data locations whether data was kept or removed. An empty list displays **Not configured**.
 
