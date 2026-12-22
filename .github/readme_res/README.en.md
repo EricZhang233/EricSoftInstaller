@@ -2,19 +2,44 @@
 
 # EricSoftInstaller
 
-EricSoft developed EricSoftInstaller to package Windows applications as a single Setup EXE from one YAML configuration. It supports graphical and silent installation, in-place upgrades, repair, and uninstall. A full installation registers the application with Windows and installs its uninstaller. The package can also offer an extract-only mode.
+Package a Windows application as a single Setup EXE from one YAML file. The native C++ / Win32 installer supports graphical and silent installation, in-place upgrades, repair, uninstall and optional extraction. The installer itself needs no additional .NET or VC++ runtime.
 
-The installer uses native C++ and Win32 with a WinUI 3-style interface. It runs on Windows components without a separate WPF, .NET, Windows App SDK, or VC++ Redistributable installation. The host project determines the requirements of the application payload.
+## Integration downloads
 
-## Integration and packaging
+| Download | Save as | Purpose |
+| --- | --- | --- |
+| **[Configuration template · installer.yaml](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.yaml)** | `installer/installer.yaml` | Set the engine version, application details, install options and page assets |
+| **[Version sync script · bootstrap.ps1](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/bootstrap.ps1)** | `installer/bootstrap.ps1` | Read the configuration, fetch ESI, build Setup and clean up the checkout |
 
-1. Place the source in the host project's `installer` directory so that the build script is at `installer\build-setup.ps1`. Keep the build script, configuration, license, and `native` directory in their original relative locations. These examples follow the `main` branch. For a released version, use the README at the corresponding tag. [Download the current source](https://github.com/EricZhang233/EricSoftInstaller/archive/refs/heads/main.zip) · [Releases](https://github.com/EricZhang233/EricSoftInstaller/releases)
-2. Fill in `productName`, `productId`, and `mainExecutable` in `installer.yaml`. Keep the bilingual comments and fill in or replace values at their existing keys. Replace `[]` or `{}` with indented entries for lists or mappings. Keep the same product ID, main executable filename, and installation scope across upgrades. [Configuration template](../../installer.yaml)
-3. Prepare a runnable application directory or ZIP. Place the main program and executables listed in `companionExecutables` at the payload root. Builds require PowerShell 7.3 or later on Windows, Visual Studio C++ tools, and the Windows SDK. Set `architecture` to `x64`, `x86`, or `arm64` and use a matching toolchain and payload.
+**We recommend fetching the engine at packaging time.** Commit these two files and your custom assets to the host repository. If you already have a configuration, add the top-level `esiVersion` field and keep your settings. Replace only `bootstrap.ps1` when updating the script.
 
-The example application is at `dist\app\SampleApp.exe`. The `publisher` and `version` fields are optional. Later examples reuse this product information.
+[Quick start](#quick-start) · [Build parameters](#build-parameters) · [Configuration reference](#configuration-reference) · [Install and uninstall](#install-and-uninstall) · [Pre-release verification](#pre-release-verification) · [License](#license)
+
+## Quick start
+
+**Requirements**　Windows, Git, PowerShell 7.3+, Visual Studio C++ build tools and the Windows SDK. Packaging requires GitHub access. The first download of the YAML parser also requires NuGet access. Match the toolchain and payload to the configured `architecture`.
+
+### 1. Arrange the files
+
+```text
+SampleApp/
+├── installer/
+│   ├── bootstrap.ps1
+│   └── installer.yaml
+└── dist/
+    └── app/
+        └── SampleApp.exe
+```
+
+Place the main executable and any `companionExecutables` at the root of the application directory or ZIP. Keep optional icons and custom pages under `installer/`.
+
+### 2. Configure the application
+
+Use this minimal configuration or edit the existing keys in the full template. Avoid duplicating fields.
 
 ```yaml
+esiVersion: 'v1.0.1'
+
 productName: 'Sample App'
 productId: 'Example.SampleApp'
 mainExecutable: 'SampleApp.exe'
@@ -22,16 +47,43 @@ publisher: 'Example Software'
 version: '1.2.3'
 ```
 
-Run this command from the host project's root to create `dist\SampleApp_Setup_1.2.3.exe`.
+| Field | Example | When to change it |
+| --- | --- | --- |
+| `esiVersion` | `'v1.0.1'` | Upgrade the installer engine. Use `'main'` to follow development |
+| `version` | `'1.2.3'` | Release your application. You can also [read the version from a file](#versioning) |
+
+Write `esiVersion` once on a single unindented line. Each build fetches the selected tag or branch again, including fixes republished under the same tag. Keep the product ID, main executable name and install scope consistent across upgrades.
+
+### 3. Build Setup
+
+Run the same command from the host project root locally or in CI.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build-setup.ps1 -Config .\installer\installer.yaml -PayloadPath .\dist\app
+pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -PayloadPath .\dist\app
 ```
+
+The result is **`dist\SampleApp_Setup_1.2.3.exe`**. The script reads the configuration beside it and fetches the engine into a separate temporary directory. The upstream template never overwrites your configuration.
+
+<details>
+<summary>Fetch only for a multi-stage build</summary>
+
+```powershell
+$esi = Join-Path ../.temp/SampleApp ([guid]::NewGuid().ToString('N'))
+pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -FetchDirectory $esi
+```
+
+The target of `-FetchDirectory` must not already exist. This option skips packaging and leaves the checkout in place. Pass your host configuration explicitly with `-Config` when invoking the downloaded `build-setup.ps1`, then remove the checkout after the last step.
+
+</details>
+
+## Build parameters
+
+Pass the options below to `bootstrap.ps1`. It forwards packaging options to the selected version of `build-setup.ps1`.
 
 | Build parameter | Purpose |
 | --- | --- |
 | `-PayloadPath` | Required for Setup builds. Pass an application directory or ZIP. |
-| `-Config` | YAML configuration path. The default is `installer.yaml` in the working directory. |
+| `-Config` | Defaults to `installer.yaml` beside `bootstrap.ps1`. Direct engine calls default to the working directory. |
 | `-DestinationPath` | Output EXE path. When a payload is supplied, the output must be outside it. Setup defaults to `<main executable stem>_Setup_<version>.exe` next to the payload. An empty `version` omits the version suffix. |
 | `-SignCertificateThumbprint` | Select a signing certificate in `Cert:\CurrentUser\My` with its 40-character hexadecimal thumbprint. Setup builds sign the embedded uninstaller first and then Setup. Demo builds sign the preview EXE. Both verify the signature. |
 | `-TimestampUrl` | Authenticode RFC 3161 timestamp service. |
@@ -46,7 +98,11 @@ Setup extracts payloads with the Windows Compression API. The build script check
 
 Signing requires the Windows SDK's SignTool and access to the certificate's private key. The signing certificate's SHA-256 fingerprint is added to the installer's trust list. Supply 64 hexadecimal characters for each additional fingerprint in `trustedPublisherSha256`. Setup checks the signature and certificate fingerprint before requesting elevation. Run an unsigned machine-wide test build from an already elevated terminal.
 
-## Versioning
+## Configuration reference
+
+[Versioning](#versioning) · [Paths and data](#paths-scope-and-application-data) · [Startup](#start-at-sign-in) · [Components and prerequisites](#components-prerequisites-and-windows-integration) · [Custom pages](#native-custom-pages) · [Full template](../../installer.yaml)
+
+### Versioning
 
 `version` is the application's display version. Setup and the uninstaller use it in EXE resources, Windows registration, and upgrade comparisons. Leave it empty, use a value such as `'1.2.3'` or `'1.2.3.4'`, or load it from a version file. Each numeric component ranges from 0 to 65535.
 
@@ -73,7 +129,7 @@ For an EXE, the reader tries its numeric product version first and then its nume
 
 The installer engine's release version is `esi::Version`. Release tags use `v<version>`, such as `v1.0.0`. The build writes the engine version into the `ESIVersion` resource of Setup, the uninstaller, and Demo. Setup and uninstall logs also record it. [Engine version source](../../esi-version.cpp)
 
-## Paths, scope, and application data
+### Paths, scope, and application data
 
 `defaultInstallSubdirectory` selects the installation scope through a mode in braces. The default is `{AppData}`. A mode can be followed by a backslash and a subpath. Use single quotes around the full YAML value. With a mode alone, the app directory name comes from `installDirectoryName`, which defaults to `productId`.
 
@@ -115,7 +171,11 @@ dataLocations:
     value: 'RetrySeconds'
 ```
 
-## Running Setup
+## Install and uninstall
+
+[Run Setup](#running-setup) · [In-app updates](#in-app-updates) · [Uninstall](#uninstall) · [Actions](#post-install-and-post-uninstall-actions) · [File locks](#file-lock-handling) · [Logs and recovery](#languages-logs-and-recovery)
+
+### Running Setup
 
 | Argument | Purpose |
 | --- | --- |
@@ -338,7 +398,7 @@ After an interrupted install, upgrade, or uninstall, rerun Setup for the same pr
 Build a standalone preview EXE from the same YAML used for Setup. Demo uses the configured product information, icon, translations, components, data locations, action names, and native custom pages. The preview build can omit `-PayloadPath`. If `version` comes from a file, provide the referenced file.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build-setup.ps1 -DemoMode -Config .\installer\installer.yaml
+pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -DemoMode
 ```
 
 Use the floating toolbar at the upper left to select **First install**, **Upgrade**, **Same-version install**, **Downgrade**, **Extract only**, or **Uninstall**. When **Use navigation buttons** is checked, use the toolbar's **Previous** and **Next** buttons to inspect states. Clear it to follow the simulated wizard using the installer's own buttons and options. Changing the toggle or scenario returns to the selected scenario's welcome page and restores the defaults. Drag the toolbar by its title bar.
