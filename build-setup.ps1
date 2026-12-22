@@ -7,6 +7,8 @@ param(
     [string]$DestinationPath,
     [ValidatePattern('\A[0-9a-fA-F]{40}\z')][string]$SignCertificateThumbprint,
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
+    [Parameter(ParameterSetName = 'Setup')][string]$ExportUninstallerPath,
+    [Parameter(ParameterSetName = 'Setup')][string]$SignedUninstallerPath,
     [Parameter(ParameterSetName = 'Setup')][switch]$VerifyRecovery,
     [Parameter(Mandatory, ParameterSetName = 'Demo')][switch]$DemoMode
 )
@@ -14,6 +16,9 @@ $ErrorActionPreference = 'Stop'
 Import-Module "$PSScriptRoot/Configuration.psm1" -Force
 $configuration = Read-InstallerConfig $Config
 $settings = $configuration.Settings
+if ($ExportUninstallerPath -and ($SignedUninstallerPath -or $VerifyRecovery)) {
+    throw 'Exporting the uninstaller is a separate build step.'
+}
 if ($VerifyRecovery -and $configuration.MachineInstall) { throw 'Recovery fixtures use an isolated per-user registry.' }
 if ($SignCertificateThumbprint) {
     $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SignCertificateThumbprint"
@@ -225,10 +230,29 @@ try {
     }
     $transaction = Compile 'setup.core/Transaction.cpp' 'Transaction'
     $uninstall = Compile 'setup.core/Uninstaller.cpp' 'Uninstaller'
-    $uninstallEntry = Compile 'setup/Entry.cpp' 'UninstallEntry' @('/DSETUP_UNINSTALL')
-    $uninstallResource = Build-Resource 'Uninstall' ''
-    $uninstallPath = Link 'Uninstall' @($shared, $transaction, $window, $uninstall, $uninstallEntry) $uninstallResource
-    Sign-InstallerFile $uninstallPath
+    if ($SignedUninstallerPath) {
+        $signed = Get-Item -LiteralPath $SignedUninstallerPath
+        $signature = Get-AuthenticodeSignature -LiteralPath $signed.FullName
+        if ($signed.VersionInfo.ProductName -cne $settings.productName -or $signed.VersionInfo.ProductVersion -cne $Version -or
+            $signed.VersionInfo.FileDescription -cne "$($settings.productName) Uninstall" -or
+            $signed.VersionInfo.CompanyName -cne $settings.publisher -or $signature.Status -ne 'Valid' -or
+            !$signature.TimeStamperCertificate -or
+            $signature.SignerCertificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -notin $settings.trustedPublisherSha256) {
+            throw 'The signed uninstaller does not match the package identity or a trusted signing certificate.'
+        }
+        $uninstallPath = $signed.FullName
+    } else {
+        $uninstallEntry = Compile 'setup/Entry.cpp' 'UninstallEntry' @('/DSETUP_UNINSTALL')
+        $uninstallResource = Build-Resource 'Uninstall' ''
+        $uninstallPath = Link 'Uninstall' @($shared, $transaction, $window, $uninstall, $uninstallEntry) $uninstallResource
+        Sign-InstallerFile $uninstallPath
+        if ($ExportUninstallerPath) {
+            $export = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ExportUninstallerPath)
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($export))
+            [IO.File]::Move($uninstallPath, $export, $true)
+            return Get-Item -LiteralPath $export
+        }
+    }
     $install = Compile 'setup.core/Installer.cpp' 'Installer'
     $resource = Build-Resource 'Setup' $uninstallPath
     $installerPath = Link 'Setup' (@($shared, $transaction, $window, $install, $uninstall, $entry) + @($pageObjects.Values)) $resource -Libraries cabinet.lib
