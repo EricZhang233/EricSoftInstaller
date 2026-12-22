@@ -1,3 +1,5 @@
+esiVersion: 'v1.0.1'
+
 # EricSoftInstaller 安装配置 / Installer configuration
 # 建议保留所有注释，直接在现有键的冒号后填写或替换值。先填写产品必填项，再按需配置其余字段。
 # Keep the comments and fill in or replace values after the existing keys. Start with the required product fields.

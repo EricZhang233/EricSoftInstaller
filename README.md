@@ -2,19 +2,44 @@
 
 # EricSoftInstaller
 
-EricSoftInstaller 由 EricSoft 开发。它用一份 YAML 配置把 Windows 应用打包成单个 Setup EXE，支持图形和静默安装、原地升级、修复及卸载。完整安装会登记到 Windows 的已安装应用列表，并部署配套卸载器。安装包也可以开启只解压模式。
+用一份 YAML 把 Windows 应用打包为单个 Setup EXE。支持图形与静默安装、原地升级、修复、卸载和可选的只解压模式。安装器采用原生 C++ / Win32，运行时使用 Windows 自带组件，无需为安装器另装 .NET 或 VC++ 运行库。
 
-安装器采用原生 C++ / Win32 实现，提供 WinUI 3 风格界面。安装器本体使用 Windows 自带组件，运行时无需额外预装 WPF、.NET、Windows App SDK 或 VC++ Redistributable。应用载荷的运行要求由宿主项目决定。
+## 接入下载
 
-## 接入和打包
+| 下载文件 | 保存位置 | 用途 |
+| --- | --- | --- |
+| **[下载配置模板 · installer.yaml](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.yaml)** | `installer/installer.yaml` | 填写应用信息、引擎版本、安装选项和页面资源 |
+| **[下载版本同步脚本 · installer.ps1](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.ps1)** | `installer/installer.ps1` | 读取配置，拉取指定版本的 ESI，调用打包工具并清理临时源码 |
 
-1. 将源码放入宿主项目的 `installer` 目录，使构建脚本位于 `installer\build-setup.ps1`。保留构建脚本、配置、许可文件和 `native` 目录的相对位置。以下示例对应 `main` 分支，使用发行版时请参考对应标签的 README。[下载当前源码](https://github.com/EricZhang233/EricSoftInstaller/archive/refs/heads/main.zip) · [发行版本](https://github.com/EricZhang233/EricSoftInstaller/releases)
-2. 在 `installer.yaml` 填写 `productName`、`productId` 和 `mainExecutable`。建议保留双语注释，直接在已有键下填写或替换值。列表或映射可将 `[]` 或 `{}` 换成缩进条目。应用升级时沿用同一 `productId`、主程序文件名和安装范围。 [配置模板](installer.yaml)
-3. 准备能直接运行的应用目录或 ZIP。把主程序和 `companionExecutables` 中列出的辅助 EXE 放在载荷根目录。构建须使用 Windows 上的 PowerShell 7.3 或更新版本，并安装 Visual Studio C++ 工具和 Windows SDK。`architecture` 选择 x64、x86 或 ARM64，工具链和载荷须与目标架构兼容。
+**推荐按需拉取引擎。** 将这两个文件和应用专属资源纳入宿主仓库。已有配置只需补上顶层 `esiVersion`，请保留原有配置。更新脚本时只替换 `installer.ps1`。
 
-以下示例的主程序位于 `dist\app\SampleApp.exe`。`publisher` 和 `version` 是可选项，后续示例沿用这里的产品信息。
+[快速开始](#快速开始) · [构建参数](#构建参数) · [配置参考](#配置参考) · [安装与卸载](#安装与卸载) · [交付前验证](#交付前验证) · [许可证](#许可证)
+
+## 快速开始
+
+**构建环境**　Windows、Git、PowerShell 7.3+、Visual Studio C++ 构建工具和 Windows SDK。打包时需要访问 GitHub，首次获取 YAML 解析依赖还需要访问 NuGet。工具链、应用载荷与配置中的 `architecture` 应一致。
+
+### 1. 放置文件
+
+```text
+SampleApp/
+├── installer/
+│   ├── installer.ps1
+│   └── installer.yaml
+└── dist/
+    └── app/
+        └── SampleApp.exe
+```
+
+应用目录或 ZIP 根目录应包含主程序和 `companionExecutables` 中声明的辅助程序。图标与扩展页面按需放在 `installer/` 下。
+
+### 2. 填写配置
+
+下面是一份可直接使用的最小配置。使用完整模板时，在原有键上修改值，避免重复添加字段。
 
 ```yaml
+esiVersion: 'v1.0.1'
+
 productName: 'Sample App'
 productId: 'Example.SampleApp'
 mainExecutable: 'SampleApp.exe'
@@ -22,16 +47,43 @@ publisher: 'Example Software'
 version: '1.2.3'
 ```
 
-在宿主项目根目录执行以下命令，生成 `dist\SampleApp_Setup_1.2.3.exe`。
+| 字段 | 示例 | 何时修改 |
+| --- | --- | --- |
+| `esiVersion` | `'v1.0.1'` | 升级安装器引擎。也可用 `'main'` 跟随开发分支 |
+| `version` | `'1.2.3'` | 应用发版。也可从[项目版本文件](#版本)读取 |
+
+将 `esiVersion` 写成不缩进的单行字段，只写一次。每次打包都会重新拉取指定标签或分支，同名标签下的修复会在下次打包时生效。应用升级时保持 `productId`、主程序文件名和安装范围一致。
+
+### 3. 生成安装包
+
+从宿主项目根目录运行，本地和 CI 使用同一命令。
 
 ```powershell
-pwsh -NoProfile -File .\installer\build-setup.ps1 -Config .\installer\installer.yaml -PayloadPath .\dist\app
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -PayloadPath .\dist\app
 ```
+
+生成 **`dist\SampleApp_Setup_1.2.3.exe`**。脚本从自身所在目录读取配置，使用独立临时目录检出引擎。上游示例配置不会写回宿主项目。
+
+<details>
+<summary>仅拉取源码，供多阶段构建复用</summary>
+
+```powershell
+$esi = Join-Path ../.temp/SampleApp ([guid]::NewGuid().ToString('N'))
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -FetchDirectory $esi
+```
+
+`-FetchDirectory` 要求目标目录尚不存在。它只拉取源码，不打包也不自动删除。后续步骤调用该目录中的 `build-setup.ps1` 时，请用 `-Config` 显式传入宿主配置，最后由调用方清理目录。
+
+</details>
+
+## 构建参数
+
+常用参数可直接传给 `installer.ps1`。脚本将打包参数交给所选版本的 `build-setup.ps1`。
 
 | 构建参数 | 用途 |
 | --- | --- |
 | `-PayloadPath` | 正式构建必填。传应用目录或 ZIP。 |
-| `-Config` | 传 YAML 路径，默认读取当前工作目录的 `installer.yaml`。 |
+| `-Config` | 默认读取 `installer.ps1` 同目录的 `installer.yaml`。直接调用引擎时默认读取工作目录。 |
 | `-DestinationPath` | 指定输出 EXE。传入载荷时，输出路径须在载荷之外。Setup 默认在载荷旁生成 `<主程序文件名去掉扩展名>_Setup_<版本>.exe`，`version` 留空时省略版本后缀。 |
 | `-SignCertificateThumbprint` | 用 40 个十六进制字符的证书指纹选择 `Cert:\CurrentUser\My` 中的签名证书。Setup 构建先签内嵌卸载器，再签成品。Demo 构建签预览 EXE。两种构建都会验签。 |
 | `-TimestampUrl` | Authenticode RFC 3161 时间戳服务。 |
@@ -46,7 +98,11 @@ Setup 使用 Windows 压缩 API 解包。构建脚本会校验 YamlDotNet 依赖
 
 构建签名需要 Windows SDK 的 SignTool 和可访问的证书私钥。构建会把签名证书的 SHA-256 指纹加入安装器的信任列表。用 `trustedPublisherSha256` 指定额外的证书时，每项填写 64 个十六进制字符。Setup 请求自动提权前会检查签名和证书指纹。测试未签名的整机安装包时，从已提升权限的终端启动。
 
-## 版本
+## 配置参考
+
+[版本](#版本) · [路径与数据](#路径范围与数据) · [登录自启](#登录自启) · [组件与前置依赖](#组件前置依赖和系统集成) · [自定义页面](#原生自定义页面) · [完整模板](installer.yaml)
+
+### 版本
 
 `version` 是应用对外版本，用于 Setup 和卸载器的版本资源、Windows 已安装应用登记和升级比较。可留空或直接填写 `'1.2.3'`、`'1.2.3.4'`。每段数字为 0–65535。也可从宿主项目的版本文件读取。
 
@@ -73,7 +129,7 @@ version:
 
 ESI 的发行版本由 `esi::Version` 管理。发行标签使用 `v<版本>`，例如 `v1.0.0`。构建时将此版本写入 Setup、卸载器和 Demo 的 `ESIVersion` 资源字段，安装和卸载日志也会记录该版本。 [引擎版本源码](esi-version.cpp)
 
-## 路径、范围与数据
+### 路径、范围与数据
 
 `defaultInstallSubdirectory` 以花括号内的模式决定安装范围，默认使用 `{AppData}`。模式后可直接接 `\` 和子路径，YAML 中请用单引号包住整个值。仅填写模式时，`<应用目录名>` 来自 `installDirectoryName`，留空则取 `productId`。
 
@@ -115,7 +171,11 @@ dataLocations:
     value: 'RetrySeconds'
 ```
 
-## 调用 Setup
+## 安装与卸载
+
+[调用 Setup](#调用-setup) · [应用内更新](#接入应用内更新) · [卸载](#卸载) · [安装后与卸载后动作](#安装后与卸载后动作) · [文件占用](#文件占用处理) · [日志与恢复](#语言日志与恢复)
+
+### 调用 Setup
 
 | 参数 | 用途 |
 | --- | --- |
@@ -338,7 +398,7 @@ text:
 用与正式安装包相同的 YAML 构建独立预览 EXE。Demo 使用配置中的产品信息、图标、翻译、组件、数据位置、动作名称和原生自定义页面。构建时可以省略 `-PayloadPath`，生成的 Demo 只包含预览程序和资源。如果 `version` 从文件读取，仍需提供配置引用的文件。
 
 ```powershell
-pwsh -NoProfile -File .\installer\build-setup.ps1 -DemoMode -Config .\installer\installer.yaml
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -DemoMode
 ```
 
 打开生成的 Demo EXE 后，从左上角的浮窗选择初次安装、升级、同版本安装、降级、只解压或卸载。勾选「使用导航按钮翻页」时，用浮窗的「上一页」「下一页」遍历所选模式。取消勾选后，可用安装器本身的按钮和选项体验向导流程。切换选项或模式都会回到所选模式的首页，并恢复默认选择。拖动浮窗标题栏可以整组移动导航控件。
