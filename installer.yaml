@@ -152,8 +152,8 @@ protocols: []
 # 产品命名空间下的字符串值。每项包含相对 key、name 和 value。
 # String values under the product's registry namespace. Each entry has a relative key, name and value.
 registryValues: []
-# 整机安装的服务。每项需要 id 和 executable，可选 arguments 和 start。
-# Services for machine-wide installs. Each entry needs id and executable, with optional arguments and start.
+# 整机安装的服务。每项需要 executable，可选 id、arguments 和 start。省略 id 时使用 productId 作为服务名。
+# Machine-wide services need executable and can specify id, arguments, and start. Omit id to use productId as the service name.
 services: []
 
 # ── 卸载与应用数据 / Uninstall and application data ──────────

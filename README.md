@@ -192,7 +192,7 @@ Setup 按数字逐段比较应用版本和 Windows 登记的版本。三段版�
 
 `fileAssociations` 将应用添加到指定扩展名的「打开方式」，`protocols` 注册指定的 URL scheme。文件或 URL 会作为参数传给主程序。 `registryValues` 写入 `Software\<productId>` 命名空间，每项指定相对 `key`、`name` 和字符串 `value`。
 
-`services` 适用于整机安装。每项声明 `id`、部署目录内的 `executable`，可选 `arguments` 和 `start`（`manual` 或 `automatic`）。服务以 LocalService 运行，名称为 `<productId>.<id>`。注册服务前会检查可执行文件及其目录的访问权限，防止普通用户替换服务程序。自定义目录适用同一检查。
+`services` 适用于整机安装。每项声明部署目录内的 `executable`，可选 `id`、`arguments` 和 `start`（`manual` 或 `automatic`）。省略 `id` 时服务名称为 `<productId>`，指定后为 `<productId>.<id>`。服务以 LocalService 运行。注册服务前会检查可执行文件及其目录的访问权限，防止普通用户替换服务程序。自定义目录适用同一检查。
 
 ## 原生自定义页面
 

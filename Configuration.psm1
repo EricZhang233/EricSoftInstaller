@@ -472,12 +472,14 @@ function Read-InstallerConfig([string]$Path) {
     foreach ($service in $settings.services) {
         if ($service -is [Collections.IDictionary]) {
             $service['executable'] = Expand-InstallerPath $service['executable'] $settings
+            $service['id'] ??= ''
         }
         if (-not $machineInstall -or $service -isnot [Collections.IDictionary] -or
-            $service.id -notmatch '\A[a-zA-Z][a-zA-Z0-9_-]{0,31}\z' -or
+            $service.id -isnot [string] -or
+            ($service.id -and $service.id -notmatch '\A[a-zA-Z][a-zA-Z0-9_-]{0,31}\z') -or
             -not $identities.Add('S' + $service.id) -or -not (Test-RelativePath $service.executable) -or
             -not (Test-PayloadExecutable (($service.executable -split '[/\\]')[-1]))) {
-            throw 'services needs an all-users profile, unique id and a payload EXE.'
+            throw 'services needs an all-users profile, unique service names and a payload EXE.'
         }
         $service['start'] ??= 'manual'
         $service['arguments'] ??= ''
@@ -679,7 +681,10 @@ function Add-InformationProfile($Lines, $Configuration) {
         Installer_InfoFileAssociations = $s.fileAssociations
         Installer_InfoProtocols = $s.protocols
         Installer_InfoRegistryKeys = @($s.registryValues | ForEach-Object { $_.key + '  [' + $_.name + ']' })
-        Installer_InfoServices = @($s.services | ForEach-Object { $_.id + '  [' + $_.executable + ']' })
+        Installer_InfoServices = @($s.services | ForEach-Object {
+            $name = if ($_.id) { $s.productId + '.' + $_.id } else { $s.productId }
+            $name + '  [' + $_.executable + ']'
+        })
         Installer_InfoPostInstall = if ($s.postInstallExecutable) { $s.postInstallCommand } else { @{ Key = 'Installer_InfoOff' } }
         Installer_InfoPostInstallMode = @{ Key = $modeLabels[$s.postInstallMode] }
     }
