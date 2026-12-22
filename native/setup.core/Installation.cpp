@@ -831,14 +831,12 @@ static ManagedResources ReadManagedResources(const Record& record) {
         } else if (code == L"R" && fields.size() == 4 && !fields[1].empty() &&
             !fields[1].starts_with(L"\\") && fields[1].find(L':') == std::wstring::npos) {
             result.registry[{L"Software\\" + std::wstring(ProductId) + L"\\" + fields[1], fields[2]}] = fields[3];
-        } else if (code == L"S" && fields.size() == 5 && MachineInstall && (fields[1].empty() || ManagedName(fields[1], L"_-")) &&
+        } else if (code == L"S" && fields.size() == 5 && MachineInstall && ManagedName(fields[1], L"_-") &&
             (fields[4] == L"manual" || fields[4] == L"automatic")) {
             auto executable = Owned(record.root, fields[2]);
             auto commandLine = Quote(executable.wstring());
             if (!fields[3].empty()) commandLine += L" " + fields[3];
-            std::wstring name = ProductId;
-            if (!fields[1].empty()) name += L"." + fields[1];
-            result.services[name] = {
+            result.services[std::wstring(ProductId) + L"." + fields[1]] = {
                 std::move(executable), std::move(commandLine),
                 static_cast<DWORD>(fields[4] == L"automatic" ? SERVICE_AUTO_START : SERVICE_DEMAND_START)};
         } else throw std::runtime_error("INVALID_MANAGED_INTEGRATION");
