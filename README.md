@@ -9,9 +9,9 @@
 | 下载文件 | 保存位置 | 用途 |
 | --- | --- | --- |
 | **[下载配置模板 · installer.yaml](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.yaml)** | `installer/installer.yaml` | 填写应用信息、引擎版本、安装选项和页面资源 |
-| **[下载版本同步脚本 · bootstrap.ps1](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/bootstrap.ps1)** | `installer/bootstrap.ps1` | 读取配置，拉取指定版本的 ESI，调用打包工具并清理临时源码 |
+| **[下载版本同步脚本 · installer.ps1](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.ps1)** | `installer/installer.ps1` | 读取配置，拉取指定版本的 ESI，调用打包工具并清理临时源码 |
 
-**推荐按需拉取引擎。** 将这两个文件和应用专属资源纳入宿主仓库。已有配置只需补上顶层 `esiVersion`，请保留原有配置。更新脚本时只替换 `bootstrap.ps1`。
+**推荐按需拉取引擎。** 将这两个文件和应用专属资源纳入宿主仓库。已有配置只需补上顶层 `esiVersion`，请保留原有配置。更新脚本时只替换 `installer.ps1`。
 
 [快速开始](#快速开始) · [构建参数](#构建参数) · [配置参考](#配置参考) · [安装与卸载](#安装与卸载) · [交付前验证](#交付前验证) · [许可证](#许可证)
 
@@ -24,7 +24,7 @@
 ```text
 SampleApp/
 ├── installer/
-│   ├── bootstrap.ps1
+│   ├── installer.ps1
 │   └── installer.yaml
 └── dist/
     └── app/
@@ -59,7 +59,7 @@ version: '1.2.3'
 从宿主项目根目录运行，本地和 CI 使用同一命令。
 
 ```powershell
-pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -PayloadPath .\dist\app
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -PayloadPath .\dist\app
 ```
 
 生成 **`dist\SampleApp_Setup_1.2.3.exe`**。脚本从自身所在目录读取配置，使用独立临时目录检出引擎。上游示例配置不会写回宿主项目。
@@ -69,7 +69,7 @@ pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -PayloadPath .\dist\app
 
 ```powershell
 $esi = Join-Path ../.temp/SampleApp ([guid]::NewGuid().ToString('N'))
-pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -FetchDirectory $esi
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -FetchDirectory $esi
 ```
 
 `-FetchDirectory` 要求目标目录尚不存在。它只拉取源码，不打包也不自动删除。后续步骤调用该目录中的 `build-setup.ps1` 时，请用 `-Config` 显式传入宿主配置，最后由调用方清理目录。
@@ -78,12 +78,12 @@ pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -FetchDirectory $esi
 
 ## 构建参数
 
-常用参数可直接传给 `bootstrap.ps1`。脚本将打包参数交给所选版本的 `build-setup.ps1`。
+常用参数可直接传给 `installer.ps1`。脚本将打包参数交给所选版本的 `build-setup.ps1`。
 
 | 构建参数 | 用途 |
 | --- | --- |
 | `-PayloadPath` | 正式构建必填。传应用目录或 ZIP。 |
-| `-Config` | 默认读取 `bootstrap.ps1` 同目录的 `installer.yaml`。直接调用引擎时默认读取工作目录。 |
+| `-Config` | 默认读取 `installer.ps1` 同目录的 `installer.yaml`。直接调用引擎时默认读取工作目录。 |
 | `-DestinationPath` | 指定输出 EXE。传入载荷时，输出路径须在载荷之外。Setup 默认在载荷旁生成 `<主程序文件名去掉扩展名>_Setup_<版本>.exe`，`version` 留空时省略版本后缀。 |
 | `-SignCertificateThumbprint` | 用 40 个十六进制字符的证书指纹选择 `Cert:\CurrentUser\My` 中的签名证书。Setup 构建先签内嵌卸载器，再签成品。Demo 构建签预览 EXE。两种构建都会验签。 |
 | `-TimestampUrl` | Authenticode RFC 3161 时间戳服务。 |
@@ -398,7 +398,7 @@ text:
 用与正式安装包相同的 YAML 构建独立预览 EXE。Demo 使用配置中的产品信息、图标、翻译、组件、数据位置、动作名称和原生自定义页面。构建时可以省略 `-PayloadPath`，生成的 Demo 只包含预览程序和资源。如果 `version` 从文件读取，仍需提供配置引用的文件。
 
 ```powershell
-pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -DemoMode
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -DemoMode
 ```
 
 打开生成的 Demo EXE 后，从左上角的浮窗选择初次安装、升级、同版本安装、降级、只解压或卸载。勾选「使用导航按钮翻页」时，用浮窗的「上一页」「下一页」遍历所选模式。取消勾选后，可用安装器本身的按钮和选项体验向导流程。切换选项或模式都会回到所选模式的首页，并恢复默认选择。拖动浮窗标题栏可以整组移动导航控件。

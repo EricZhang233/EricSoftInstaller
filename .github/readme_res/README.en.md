@@ -9,9 +9,9 @@ Package a Windows application as a single Setup EXE from one YAML file. The nati
 | Download | Save as | Purpose |
 | --- | --- | --- |
 | **[Configuration template · installer.yaml](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.yaml)** | `installer/installer.yaml` | Set the engine version, application details, install options and page assets |
-| **[Version sync script · bootstrap.ps1](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/bootstrap.ps1)** | `installer/bootstrap.ps1` | Read the configuration, fetch ESI, build Setup and clean up the checkout |
+| **[Version sync script · installer.ps1](https://raw.githubusercontent.com/EricZhang233/EricSoftInstaller/main/installer.ps1)** | `installer/installer.ps1` | Read the configuration, fetch ESI, build Setup and clean up the checkout |
 
-**We recommend fetching the engine at packaging time.** Commit these two files and your custom assets to the host repository. If you already have a configuration, add the top-level `esiVersion` field and keep your settings. Replace only `bootstrap.ps1` when updating the script.
+**We recommend fetching the engine at packaging time.** Commit these two files and your custom assets to the host repository. If you already have a configuration, add the top-level `esiVersion` field and keep your settings. Replace only `installer.ps1` when updating the script.
 
 [Quick start](#quick-start) · [Build parameters](#build-parameters) · [Configuration reference](#configuration-reference) · [Install and uninstall](#install-and-uninstall) · [Pre-release verification](#pre-release-verification) · [License](#license)
 
@@ -24,7 +24,7 @@ Package a Windows application as a single Setup EXE from one YAML file. The nati
 ```text
 SampleApp/
 ├── installer/
-│   ├── bootstrap.ps1
+│   ├── installer.ps1
 │   └── installer.yaml
 └── dist/
     └── app/
@@ -59,7 +59,7 @@ Write `esiVersion` once on a single unindented line. Each build fetches the sele
 Run the same command from the host project root locally or in CI.
 
 ```powershell
-pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -PayloadPath .\dist\app
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -PayloadPath .\dist\app
 ```
 
 The result is **`dist\SampleApp_Setup_1.2.3.exe`**. The script reads the configuration beside it and fetches the engine into a separate temporary directory. The upstream template never overwrites your configuration.
@@ -69,7 +69,7 @@ The result is **`dist\SampleApp_Setup_1.2.3.exe`**. The script reads the configu
 
 ```powershell
 $esi = Join-Path ../.temp/SampleApp ([guid]::NewGuid().ToString('N'))
-pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -FetchDirectory $esi
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -FetchDirectory $esi
 ```
 
 The target of `-FetchDirectory` must not already exist. This option skips packaging and leaves the checkout in place. Pass your host configuration explicitly with `-Config` when invoking the downloaded `build-setup.ps1`, then remove the checkout after the last step.
@@ -78,12 +78,12 @@ The target of `-FetchDirectory` must not already exist. This option skips packag
 
 ## Build parameters
 
-Pass the options below to `bootstrap.ps1`. It forwards packaging options to the selected version of `build-setup.ps1`.
+Pass the options below to `installer.ps1`. It forwards packaging options to the selected version of `build-setup.ps1`.
 
 | Build parameter | Purpose |
 | --- | --- |
 | `-PayloadPath` | Required for Setup builds. Pass an application directory or ZIP. |
-| `-Config` | Defaults to `installer.yaml` beside `bootstrap.ps1`. Direct engine calls default to the working directory. |
+| `-Config` | Defaults to `installer.yaml` beside `installer.ps1`. Direct engine calls default to the working directory. |
 | `-DestinationPath` | Output EXE path. When a payload is supplied, the output must be outside it. Setup defaults to `<main executable stem>_Setup_<version>.exe` next to the payload. An empty `version` omits the version suffix. |
 | `-SignCertificateThumbprint` | Select a signing certificate in `Cert:\CurrentUser\My` with its 40-character hexadecimal thumbprint. Setup builds sign the embedded uninstaller first and then Setup. Demo builds sign the preview EXE. Both verify the signature. |
 | `-TimestampUrl` | Authenticode RFC 3161 timestamp service. |
@@ -398,7 +398,7 @@ After an interrupted install, upgrade, or uninstall, rerun Setup for the same pr
 Build a standalone preview EXE from the same YAML used for Setup. Demo uses the configured product information, icon, translations, components, data locations, action names, and native custom pages. The preview build can omit `-PayloadPath`. If `version` comes from a file, provide the referenced file.
 
 ```powershell
-pwsh.exe -NoProfile -File .\installer\bootstrap.ps1 -DemoMode
+pwsh.exe -NoProfile -File .\installer\installer.ps1 -DemoMode
 ```
 
 Use the floating toolbar at the upper left to select **First install**, **Upgrade**, **Same-version install**, **Downgrade**, **Extract only**, or **Uninstall**. When **Use navigation buttons** is checked, use the toolbar's **Previous** and **Next** buttons to inspect states. Clear it to follow the simulated wizard using the installer's own buttons and options. Changing the toggle or scenario returns to the selected scenario's welcome page and restores the defaults. Drag the toolbar by its title bar.
